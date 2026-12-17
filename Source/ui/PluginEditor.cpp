@@ -27,7 +27,8 @@ ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
       sustainPad(p.apvts, "sustain", "HOLD",  juce::Colour (0xff5cc8ff), p.midiLearn, ids::indexOf ("sustain")),
       recPad    (p.apvts, "record",  "REC",   juce::Colour (0xffff5a5a), p.midiLearn, ids::indexOf ("record")),
       resamplePad (p.apvts, "resample", "RE-SAMPLE", juce::Colour (0xffe056ff), p.midiLearn, ids::indexOf ("resample")),
-      latchPad  (p.apvts, "recLatch", "LATCH", juce::Colour (0xff8fe8ff), p.midiLearn, ids::indexOf ("recLatch"))
+      latchPad  (p.apvts, "recLatch", "LATCH", juce::Colour (0xff8fe8ff), p.midiLearn, ids::indexOf ("recLatch")),
+      slotStrip (p)
 {
     setLookAndFeel (&lnf);
     lnf.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xffe4e4e6));
