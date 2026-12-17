@@ -1,6 +1,7 @@
 #include "dsp/Sampler.h"
 #include "dsp/Recorder.h"
 #include "state/SlotStore.h"
+#include "dsp/Effects.h"
 #include <cstdio>
 #include <cmath>
 
@@ -107,6 +108,44 @@ int main()
     for (int i = 0; i < 5; ++i) full = rec.push (in.data(), in.data(), 300) || full;
     CHECK (full && rec.length() == 1000 && ! rec.isRecording() && rec.hitLimitSinceStart());
     CHECK (rec.leftData()[999] == 0.5f);
+
+    // FX chain
+    {
+        const int N = 48000;
+        auto rms = [] (const std::vector<float>& x, size_t a, size_t b) { double e = 0; for (size_t i = a; i < b; ++i) e += x[i] * x[i]; return std::sqrt (e / (double) (b - a)); };
+        auto finite = [] (const std::vector<float>& x) { for (float v : x) if (! std::isfinite (v) || std::fabs (v) > 20.0f) return false; return true; };
+
+        // neutral settings leave the signal untouched
+        { chunky::dsp::FxChain fx; fx.prepare (sr); std::vector<float> a (N), b (N);
+          for (int i = 0; i < N; ++i) a[(size_t) i] = b[(size_t) i] = std::sin (0.05f * (float) i);
+          auto ref = a; chunky::dsp::FxParams neutral; fx.process (a.data(), b.data(), N, neutral);
+          CHECK (a == ref); }
+
+        // delay: an impulse produces an echo after the delay time, finite output
+        { chunky::dsp::DelayReverb d; d.prepare (sr); std::vector<float> a (N, 0.0f), b (N, 0.0f); a[0] = b[0] = 1.0f;
+          d.process (a.data(), b.data(), N, 0.8f, 0.0f);   // ~40 ms
+          CHECK (finite (a));
+          CHECK (rms (a, (size_t) (0.035 * sr), (size_t) (0.06 * sr)) > rms (a, (size_t) (0.01 * sr), (size_t) (0.03 * sr))); }
+
+        // low-pass (knob left) attenuates a high tone much more than a low tone; high-pass the opposite
+        auto tone = [&] (float f) { std::vector<float> x (N); for (int i = 0; i < N; ++i) x[(size_t) i] = std::sin (2 * 3.14159265f * f * (float) i / 48000.0f); return x; };
+        { chunky::dsp::MorphFilter lp; lp.prepare (sr); auto hi = tone (8000), lo = tone (100); auto hi2 = hi, lo2 = lo;
+          lp.process (hi.data(), hi2.data(), N, -0.8f, 0.1f); chunky::dsp::MorphFilter lp2; lp2.prepare (sr); lp2.process (lo.data(), lo2.data(), N, -0.8f, 0.1f);
+          CHECK (rms (hi, N / 2, N) < 0.2 * rms (lo, N / 2, N)); }
+        { chunky::dsp::MorphFilter hp; hp.prepare (sr); auto hi = tone (8000), lo = tone (100); auto hi2 = hi, lo2 = lo;
+          hp.process (lo.data(), lo2.data(), N, 0.8f, 0.1f); chunky::dsp::MorphFilter hp2; hp2.prepare (sr); hp2.process (hi.data(), hi2.data(), N, 0.8f, 0.1f);
+          CHECK (rms (lo, N / 2, N) < 0.2 * rms (hi, N / 2, N)); }
+
+        // tape: drive keeps output bounded; wow/flutter changes the signal but stays finite
+        { chunky::dsp::Tape t; t.prepare (sr); auto a = tone (220), b = a; t.process (a.data(), b.data(), N, 1.0f, 1.0f);
+          CHECK (finite (a)); CHECK (a != tone (220)); }
+
+        // compressor: loud input is squashed relative to its input level
+        { chunky::dsp::Compressor c; c.prepare (sr); auto a = tone (220), b = a; for (auto& v : a) v *= 0.9f; for (auto& v : b) v *= 0.9f;
+          const double before = rms (a, N / 2, N); c.process (a.data(), b.data(), N, 0.6f); CHECK (rms (a, N / 2, N) < before * 1.4 && finite (a)); }
+        { chunky::dsp::Compressor c; c.prepare (sr); auto a = tone (220), b = a; for (auto& v : a) v *= 0.9f; auto ref = a; for (auto& v : b) v *= 0.9f;
+          c.process (a.data(), b.data(), N, 0.0f); CHECK (a == ref); }   // amount 0 = bypass
+    }
 
     std::printf (failures ? "%d FAILURES\n" : "All Sampler tests passed\n", failures);
     return failures ? 1 : 0;

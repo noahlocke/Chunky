@@ -152,7 +152,7 @@ private:
             static const double steps[] = { -2.0, -1.5, -1.0, -0.667, -0.5, 0.5, 0.667, 1.0, 1.5, 2.0 };
             double best = steps[0];
             for (double s : steps) if (std::abs (s - v) < std::abs (best - v)) best = s;
-            if (best != v) { slider.setValue (best, juce::sendNotificationSync); return; }
+            if (std::abs (best - v) > 1.0e-9) { slider.setValue (best, juce::sendNotificationSync); return; }
         }
         if (linkId != nullptr)
         {

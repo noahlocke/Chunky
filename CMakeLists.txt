@@ -29,6 +29,7 @@ juce_add_plugin(Chunky
 target_sources(Chunky PRIVATE
     Source/dsp/Sampler.h
     Source/dsp/Recorder.h
+    Source/dsp/Effects.h
     Source/dsp/SlotSettings.h
     Source/state/SlotStore.h
     Source/engine/ParameterIDs.h

@@ -20,7 +20,7 @@ bool ChunkyEditor::shiftNow() const
 }
 
 ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), keys (p.keyboardState), slotStrip (p),
+    : AudioProcessorEditor (&p), proc (p), keys (p.keyboardState),
       mainKey (p.apvts),
       modePad   (p.apvts, "recMode", "REC MODE", juce::Colour (0xffff5a5a), p.midiLearn, ids::indexOf ("recMode")),
       loopPad   (p.apvts, "loop",    "REPEAT", juce::Colour (0xffffc84a), p.midiLearn, ids::indexOf ("loop")),

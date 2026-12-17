@@ -4,6 +4,7 @@
 #include "ParameterIDs.h"
 #include "../dsp/Sampler.h"
 #include "../dsp/Recorder.h"
+#include "../dsp/Effects.h"
 #include "../state/SlotStore.h"
 
 class ChunkyProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
@@ -55,6 +56,8 @@ private:
     juce::RangedAudioParameter* paramByIndex[ids::numParams] {};
     chunky::dsp::Sampler sampler;
     chunky::dsp::Recorder recorder;
+    chunky::dsp::FxChain fx;
+    chunky::dsp::Compressor masterComp;
     juce::AudioBuffer<float> inputCopy;
     juce::AudioFormatManager audioFormats;
     juce::File slotFiles[chunky::SlotStore::numEngines][chunky::SlotStore::numBanks][chunky::SlotStore::numSlots + 1];

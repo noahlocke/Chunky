@@ -37,6 +37,8 @@ ChunkyProcessor::ChunkyProcessor()
 void ChunkyProcessor::prepareToPlay (double sr, int samplesPerBlock)
 {
     sampler.prepare (sr);
+    fx.prepare (sr);
+    masterComp.prepare (sr);
     recorder.prepare (sr, 30.0);          // up to 30 s per take; allocated here, never on the audio thread
     inputCopy.setSize (2, samplesPerBlock > 0 ? samplesPerBlock : 4096);
     keyboardState.reset();
@@ -204,12 +206,26 @@ void ChunkyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     }
     renderTo (numSamples);
 
-    // Dry input monitor while in Record mode (monitor route 1); routes 2-3 arrive with the FX/looper stages.
-    if (recMode && juce::roundToInt (raw ("monitorRoute")) == 0 && inputCopy.getNumSamples() >= numSamples)
-    {
-        const float g = raw ("inGain");
-        for (int ch = 0; ch < 2; ++ch) buffer.addFrom (ch, 0, inputCopy, ch, 0, numSamples, g);
-    }
+    // Monitor routing (guidebook: three positions)
+    //   0 dry : the input is heard on its own, only while in Record mode
+    //   1 wet : in Record mode the input also runs through the FX chain with everything else
+    //   2 FX send: the input always runs through the FX chain (use the plugin as an effect)
+    const int route = juce::roundToInt (raw ("monitorRoute"));
+    const bool haveInput = inputCopy.getNumSamples() >= numSamples;
+    const float inG = raw ("inGain");
+    if (haveInput && ((route == 1 && recMode) || route == 2))
+        for (int ch = 0; ch < 2; ++ch) buffer.addFrom (ch, 0, inputCopy, ch, 0, numSamples, inG);
+
+    // Multi-FX chain: delay+reverb -> tape -> filter, then the master compressor
+    chunky::dsp::FxParams fp;
+    fp.delayAmount = raw ("delaySend"); fp.delayTime = raw ("delayTime");
+    fp.tapeDrive = raw ("tapeDrive");   fp.wowFlutter = raw ("wowFlutter");
+    fp.filter = raw ("filter");         fp.resonance = raw ("resonance");
+    fx.process (L, R, numSamples, fp);
+    masterComp.process (L, R, numSamples, raw ("comp"));
+
+    if (haveInput && route == 0 && recMode)
+        for (int ch = 0; ch < 2; ++ch) buffer.addFrom (ch, 0, inputCopy, ch, 0, numSamples, inG);
     buffer.applyGain (raw ("master"));
 
     if (recorder.isRecording())

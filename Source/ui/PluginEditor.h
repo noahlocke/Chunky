@@ -65,8 +65,8 @@ private:
     KeyPad keys;
     MainKey mainKey;
     MappableToggle modePad, loopPad, sustainPad, recPad, resamplePad, latchPad;
-    bool shiftNow() const;
     SlotStrip slotStrip;
+    bool shiftNow() const;
     bool performView = true;
     int lastChange = -1;
 };
