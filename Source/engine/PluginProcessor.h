@@ -4,6 +4,7 @@
 #include "ParameterIDs.h"
 #include "../dsp/Sampler.h"
 #include "../dsp/Recorder.h"
+#include "../state/SlotStore.h"
 
 class ChunkyProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
 {
@@ -32,32 +33,36 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
-    /** Message-thread: decode a WAV and hand it to the audio thread. */
+    struct Selection { int engine, bank, slot; };
+    Selection getSelection() const;
+    void setSelection (int engine, int bank, int slot);     // message thread (UI)
+    /** Message thread: decode a WAV into the currently selected slot. */
     bool loadSample (const juce::File&);
-    juce::String getSampleName() const { return sampleFile.getFileName(); }
+    juce::String getSelectedSampleName() const;
 
+    chunky::SlotStore store;
     juce::MidiKeyboardState keyboardState;
     juce::AudioProcessorValueTreeState apvts;
     chunky::MidiLearn midiLearn;
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
-    juce::RangedAudioParameter* paramByIndex[ids::numParams] {};
+    void handleAsyncUpdate() override;   // message thread: selection changed / take finished
     float raw (const char* id) const { return apvts.getRawParameterValue (id)->load(); }
+    void setParam (const char* id, float plainValue);
+    static int cubbiSlotForNote (int note);
 
-    void handleAsyncUpdate() override;   // message thread: turn a finished take into the current sample
-    void publish (std::shared_ptr<chunky::dsp::SampleData>);
-
+    juce::RangedAudioParameter* paramByIndex[ids::numParams] {};
+    chunky::dsp::Sampler sampler;
     chunky::dsp::Recorder recorder;
     juce::AudioBuffer<float> inputCopy;
-    bool wasRecording = false;
-    std::atomic<bool> autoStopped { false };
+    juce::AudioFormatManager audioFormats;
+    juce::File slotFiles[chunky::SlotStore::numEngines][chunky::SlotStore::numBanks][chunky::SlotStore::numSlots + 1];
 
-    chunky::dsp::Sampler sampler;
-    std::atomic<const chunky::dsp::SampleData*> currentSample { nullptr };
-    std::vector<std::shared_ptr<chunky::dsp::SampleData>> keepAlive;   // message thread only
-    juce::File sampleFile;
-    juce::AudioFormatManager formats;
+    std::atomic<int> lastSelKey { -1 };
+    std::atomic<bool> loadPending { true };
+    std::atomic<bool> takeReady { false }, autoStopped { false };
+    bool wasRecording = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChunkyProcessor)
 };

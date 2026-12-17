@@ -4,18 +4,17 @@
 // Every automatable control in Chunky. All of them are MIDI-mappable.
 namespace ids
 {
-    struct Def { const char* id; const char* name; float min, max, def; };
+    struct Def { const char* id; const char* name; float min, max, def; float step = 0.0f; };
 
     inline const Def all[] = {
         // Sampler
         { "speed",      "Speed",        -2.0f,  2.0f,   1.0f },
-        { "pitch",      "Pitch (st)",  -24.0f, 24.0f,   0.0f },
-        { "volume",     "Sample Vol",    0.0f,  1.0f,   0.8f },
+        { "volume",     "Sample Vol",    0.0f,  2.0f,   1.0f },
         { "pan",        "Pan",          -1.0f,  1.0f,   0.0f },
         { "start",      "Start",         0.0f,  1.0f,   0.0f },
         { "end",        "End",           0.0f,  1.0f,   1.0f },
         { "attack",     "Attack",        0.0f,  1.0f,   0.0f },
-        { "release",    "Release",       0.0f,  1.0f,   0.2f },
+        { "decay",      "Decay",         0.0f,  1.0f,   0.3f },
         // Multi-FX
         { "delaySend",  "Delay/Reverb",  0.0f,  1.0f,   0.0f },
         { "delayTime",  "Delay Time",    0.0f,  1.0f,   0.4f },
@@ -31,11 +30,17 @@ namespace ids
         { "comp",       "Compressor",    0.0f,  1.0f,   0.0f },
         { "master",     "Master",        0.0f,  1.0f,   0.8f },
         // Switches (>= 0.5 is on); kept as floats so every control is MIDI-mappable
-        { "loop",       "Loop",          0.0f,  1.0f,   0.0f },
+        { "loop",       "Loop",          0.0f,  1.0f,   1.0f },
         { "sustain",    "Sustain",       0.0f,  1.0f,   1.0f },
         { "record",     "Record",        0.0f,  1.0f,   0.0f },
         { "resample",   "Re-Sample",     0.0f,  1.0f,   0.0f },
-        { "padMode",    "Pad Mode",      0.0f,  1.0f,   0.0f },
+        // Preset selection (stepped, so a CC can pick engine / bank / slot)
+        { "engine",     "Engine",        0.0f,  1.0f,   0.0f, 1.0f },
+        { "bank",       "Bank",          0.0f,  4.0f,   0.0f, 1.0f },
+        { "slot",       "Slot",          0.0f, 14.0f,  14.0f, 1.0f },
     };
     inline constexpr int numParams = (int) (sizeof (all) / sizeof (all[0]));
 }
+
+// The nine controls that live inside each preset slot (they follow the selected slot).
+inline const char* const slotParamIDs[] = { "speed", "volume", "pan", "start", "end", "attack", "decay", "loop", "sustain" };

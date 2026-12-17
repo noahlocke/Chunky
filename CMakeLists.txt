@@ -29,6 +29,8 @@ juce_add_plugin(Chunky
 target_sources(Chunky PRIVATE
     Source/dsp/Sampler.h
     Source/dsp/Recorder.h
+    Source/dsp/SlotSettings.h
+    Source/state/SlotStore.h
     Source/engine/ParameterIDs.h
     Source/engine/MidiLearn.h
     Source/engine/MidiLearn.cpp
@@ -36,6 +38,7 @@ target_sources(Chunky PRIVATE
     Source/engine/PluginProcessor.cpp
     Source/ui/MappableKnob.h
     Source/ui/KeyPad.h
+    Source/ui/SlotStrip.h
     Source/ui/PluginEditor.h
     Source/ui/PluginEditor.cpp)
 

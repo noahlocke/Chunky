@@ -3,6 +3,7 @@
 #include "../engine/PluginProcessor.h"
 #include "KeyPad.h"
 #include "MappableKnob.h"
+#include "SlotStrip.h"
 
 /** Chunky's own knob look (original design): ringed cap with a tick and a thin guide arc. */
 struct ChunkyLookAndFeel : public juce::LookAndFeel_V4
@@ -61,7 +62,8 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::OwnedArray<MappableKnob> knobs;
     KeyPad keys;
-    MappableToggle shiftPad, loopPad, sustainPad, recPad, resamplePad, padModePad;
+    MappableToggle shiftPad, loopPad, sustainPad, recPad, resamplePad;
+    SlotStrip slotStrip;
     bool performView = true;
     int lastChange = -1;
 };

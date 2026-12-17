@@ -3,9 +3,9 @@
 // Perform view: six dials, each with a shift layer, laid out like a compact hardware faceplate.
 struct Slot { const char* a; const char* b; const char* name; float cx, cy, w, h; juce::uint32 colour; };
 static const Slot slots[] = {
-    { "speed",     "pitch",   "SPEED",    345, 628,  86, 104, 0xffe4e4e6 },
+    { "speed",     "volume",  "SPEED",    345, 628,  86, 104, 0xffe4e4e6 },
     { "start",     "attack",  "START",    458, 628,  86, 104, 0xffe4e4e6 },
-    { "end",       "release", "END",      572, 628,  86, 104, 0xffe4e4e6 },
+    { "end",       "decay",   "END",      572, 628,  86, 104, 0xffe4e4e6 },
     { "delaySend", "delayTime","FX",      683, 628,  86, 104, 0xffe4e4e6 },
     { "loopSpeed", "loopDecay","LOOP",    808, 628, 132, 150, 0xffff6f59 },
     { "master",    "inGain",  "LEVEL",   1120, 622,  86, 104, 0xffe4e4e6 },
@@ -21,13 +21,12 @@ int ChunkyEditor::indexOf (const char* id)
 }
 
 ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), keys (p.keyboardState),
+    : AudioProcessorEditor (&p), proc (p), keys (p.keyboardState), slotStrip (p),
       shiftPad  (p.apvts, {},        "SHIFT", juce::Colour (0xff5ee0c4), p.midiLearn, -1),
       loopPad   (p.apvts, "loop",    "LOOP",  juce::Colour (0xffffc84a), p.midiLearn, indexOf ("loop")),
       sustainPad(p.apvts, "sustain", "HOLD",  juce::Colour (0xff5cc8ff), p.midiLearn, indexOf ("sustain")),
       recPad    (p.apvts, "record",  "REC",   juce::Colour (0xffff5a5a), p.midiLearn, indexOf ("record")),
-      resamplePad (p.apvts, "resample", "RE-SAMPLE", juce::Colour (0xffe056ff), p.midiLearn, indexOf ("resample")),
-      padModePad (p.apvts, "padMode", "PAD MODE", juce::Colour (0xff5cf29a), p.midiLearn, indexOf ("padMode"))
+      resamplePad (p.apvts, "resample", "RE-SAMPLE", juce::Colour (0xffe056ff), p.midiLearn, indexOf ("resample"))
 {
     setLookAndFeel (&lnf);
     lnf.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xffe4e4e6));
@@ -45,7 +44,7 @@ ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
     addAndMakeVisible (keys);
     shiftPad.onChange = [this] (bool) { updateView(); };
     addAndMakeVisible (shiftPad); addAndMakeVisible (loopPad); addAndMakeVisible (sustainPad);
-    addAndMakeVisible (recPad); addAndMakeVisible (resamplePad); addAndMakeVisible (padModePad);
+    addAndMakeVisible (recPad); addAndMakeVisible (resamplePad); addAndMakeVisible (slotStrip);
 
     performTab.setClickingTogglesState (true); editTab.setClickingTogglesState (true);
     performTab.setRadioGroupId (7); editTab.setRadioGroupId (7);
@@ -62,7 +61,7 @@ ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
     };
     addAndMakeVisible (loadButton);
     sampleLabel.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
-    sampleLabel.setText (p.getSampleName().isEmpty() ? "No sample - load a WAV or drop one here" : p.getSampleName(), juce::dontSendNotification);
+    sampleLabel.setText (p.getSelectedSampleName(), juce::dontSendNotification);
     addAndMakeVisible (sampleLabel);
 
     learnButton.setToggleState (p.midiLearn.isLearnModeEnabled(), juce::dontSendNotification);
@@ -75,14 +74,14 @@ ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
 
     setResizable (true, true);
     setResizeLimits (760, 380, 1800, 1000);
-    setSize (1060, 470);
+    setSize (1060, 510);
     startTimerHz (15);
     updateView();
 }
 
 juce::Rectangle<int> ChunkyEditor::panelRect() const
 {
-    auto area = getLocalBounds().withTrimmedTop (44).withTrimmedBottom (34).reduced (14, 8);
+    auto area = getLocalBounds().withTrimmedTop (44).withTrimmedBottom (34 + 30).reduced (14, 8);
     const float aspect = 1054.0f / 340.0f;
     int w = juce::jmin (area.getWidth(), (int) ((float) area.getHeight() * aspect));
     return juce::Rectangle<int> (w, (int) ((float) w / aspect)).withCentre (area.getCentre());
@@ -94,7 +93,7 @@ void ChunkyEditor::updateView()
     for (int i = 0; i < knobs.size(); ++i)
     {
         const juce::String id (ids::all[i].id);
-        const bool isToggle = id == "loop" || id == "sustain" || id == "record" || id == "resample" || id == "padMode";
+        const bool isToggle = id == "loop" || id == "sustain" || id == "record" || id == "resample";
         knobs[i]->setVisible (! performView && ! isToggle);
     }
     if (performView)
@@ -157,9 +156,9 @@ void ChunkyEditor::resized()
     clearAllButton.setBounds (top.removeFromLeft (120).reduced (2, 6));
     status.setBounds (top);
 
+    slotStrip.setBounds (getLocalBounds().withTrimmedBottom (34).removeFromBottom (28).reduced (14, 2));
     auto bottom = getLocalBounds().removeFromBottom (32).reduced (14, 2);
     loadButton.setBounds (bottom.removeFromLeft (110).reduced (2));
-    padModePad.setBounds (bottom.removeFromRight (90));
     resamplePad.setBounds (bottom.removeFromRight (100));
     recPad.setBounds (bottom.removeFromRight (70));
     sampleLabel.setBounds (bottom);
@@ -184,7 +183,7 @@ void ChunkyEditor::resized()
     }
     else
     {
-        auto area = getLocalBounds().withTrimmedTop (44).withTrimmedBottom (34).reduced (12);
+        auto area = getLocalBounds().withTrimmedTop (44).withTrimmedBottom (34 + 30).reduced (12);
         keys.setBounds (area.removeFromBottom (juce::jmin (150, area.getHeight() / 3)));
         const int cols = 7, rows = (ids::numParams + cols - 1) / cols;
         const int w = area.getWidth() / cols, h = area.getHeight() / rows;
@@ -202,6 +201,7 @@ void ChunkyEditor::timerCallback()
 {
     auto& m = proc.midiLearn;
     const int c = m.getChangeCounter();
+    sampleLabel.setText (proc.getSelectedSampleName(), juce::dontSendNotification);
     if (c == lastChange) return;
     lastChange = c;
     learnButton.setToggleState (m.isLearnModeEnabled(), juce::dontSendNotification);
@@ -215,7 +215,7 @@ void ChunkyEditor::timerCallback()
 
 void ChunkyEditor::loadFile (const juce::File& f)
 {
-    sampleLabel.setText (proc.loadSample (f) ? f.getFileName() : "Could not load " + f.getFileName(), juce::dontSendNotification);
+    sampleLabel.setText (proc.loadSample (f) ? proc.getSelectedSampleName() : "Could not load " + f.getFileName(), juce::dontSendNotification);
 }
 
 void ChunkyEditor::filesDropped (const juce::StringArray& files, int, int)

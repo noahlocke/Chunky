@@ -1,13 +1,16 @@
 #include "PluginProcessor.h"
 #include "../ui/PluginEditor.h"
 
+using chunky::SlotStore;
+
 juce::AudioProcessorValueTreeState::ParameterLayout ChunkyProcessor::createLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
     for (auto& d : ids::all)
         layout.add (std::make_unique<juce::AudioParameterFloat> (
             juce::ParameterID { d.id, 1 }, d.name,
-            juce::NormalisableRange<float> (d.min, d.max), d.def));
+            d.step > 0.0f ? juce::NormalisableRange<float> (d.min, d.max, d.step)
+                          : juce::NormalisableRange<float> (d.min, d.max), d.def));
     return layout;
 }
 
@@ -19,20 +22,63 @@ ChunkyProcessor::ChunkyProcessor()
 {
     for (int i = 0; i < ids::numParams; ++i)
         paramByIndex[i] = apvts.getParameter (ids::all[i].id);
-    formats.registerBasicFormats();
+    audioFormats.registerBasicFormats();
+
+    // Safe start: the Buffer holds a built-in sine (250 ms, 256 Hz = a whole number of cycles at 48 kHz).
+    auto sine = std::make_shared<chunky::dsp::SampleData>();
+    sine->sampleRate = 48000.0;
+    sine->left.resize (12000);
+    for (size_t i = 0; i < sine->left.size(); ++i)
+        sine->left[i] = 0.8f * std::sin (juce::MathConstants<float>::twoPi * 256.0f * (float) i / 48000.0f);
+    sine->right = sine->left;
+    store.setSample (0, 0, SlotStore::bufferSlot, sine);
 }
 
 void ChunkyProcessor::prepareToPlay (double sr, int samplesPerBlock)
 {
     sampler.prepare (sr);
-    recorder.prepare (sr, 30.0);          // up to 30 s per take, allocated here, never on the audio thread
+    recorder.prepare (sr, 30.0);          // up to 30 s per take; allocated here, never on the audio thread
     inputCopy.setSize (2, samplesPerBlock > 0 ? samplesPerBlock : 4096);
     keyboardState.reset();
 }
 
+bool ChunkyProcessor::isBusesLayoutSupported (const BusesLayout& l) const
+{
+    return l.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+}
+
+ChunkyProcessor::Selection ChunkyProcessor::getSelection() const
+{
+    return { juce::roundToInt (raw ("engine")), juce::roundToInt (raw ("bank")), juce::roundToInt (raw ("slot")) };
+}
+
+void ChunkyProcessor::setParam (const char* id, float v)
+{
+    if (auto* p = apvts.getParameter (id))
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (p->convertTo0to1 (v));
+        p->endChangeGesture();
+    }
+}
+
+void ChunkyProcessor::setSelection (int e, int b, int s)
+{
+    setParam ("engine", (float) e); setParam ("bank", (float) b); setParam ("slot", (float) s);
+}
+
+juce::String ChunkyProcessor::getSelectedSampleName() const
+{
+    const auto s = getSelection();
+    const int slot = juce::jmin (s.slot, SlotStore::numSlots);
+    const auto f = slotFiles[s.slot >= SlotStore::bufferSlot ? 0 : s.engine][s.slot >= SlotStore::bufferSlot ? 0 : s.bank][slot];
+    if (! store.hasSample (s.engine, s.bank, s.slot)) return "empty";
+    return f.getFileName().isEmpty() ? (s.slot >= SlotStore::bufferSlot ? "Buffer (take / built-in sine)" : "sample") : f.getFileName();
+}
+
 bool ChunkyProcessor::loadSample (const juce::File& f)
 {
-    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (f));
+    std::unique_ptr<juce::AudioFormatReader> reader (audioFormats.createReaderFor (f));
     if (reader == nullptr || reader->lengthInSamples <= 0 || reader->lengthInSamples > 48000 * 60 * 10)
         return false;
 
@@ -42,43 +88,52 @@ bool ChunkyProcessor::loadSample (const juce::File& f)
     auto data = std::make_shared<chunky::dsp::SampleData>();
     data->sampleRate = reader->sampleRate;
     const int n = buf.getNumSamples();
+    const int rch = buf.getNumChannels() > 1 ? 1 : 0;
     data->left.assign (buf.getReadPointer (0), buf.getReadPointer (0) + n);
-    data->right.assign (buf.getReadPointer (buf.getNumChannels() > 1 ? 1 : 0),
-                        buf.getReadPointer (buf.getNumChannels() > 1 ? 1 : 0) + n);
+    data->right.assign (buf.getReadPointer (rch), buf.getReadPointer (rch) + n);
 
-    publish (data);
-    sampleFile = f;
+    const auto s = getSelection();
+    store.setSample (s.engine, s.bank, s.slot, data);
+    slotFiles[s.slot >= SlotStore::bufferSlot ? 0 : s.engine][s.slot >= SlotStore::bufferSlot ? 0 : s.bank][juce::jmin (s.slot, SlotStore::numSlots)] = f;
     return true;
 }
 
-void ChunkyProcessor::publish (std::shared_ptr<chunky::dsp::SampleData> data)
+int ChunkyProcessor::cubbiSlotForNote (int note)
 {
-    keepAlive.push_back (data);
-    currentSample.store (data.get());
-    if (keepAlive.size() > 4) keepAlive.erase (keepAlive.begin());   // old buffers outlive any in-flight block
+    static const int whiteIndex[12] = { 0, -1, 1, -1, 2, 3, -1, 4, -1, 5, -1, 6 };
+    const int rel = note - 48;                       // C3 = key 1
+    if (rel < 0) return -1;
+    const int w = whiteIndex[rel % 12];
+    const int idx = (rel / 12) * 7 + w;
+    return (w < 0 || idx >= SlotStore::numSlots) ? -1 : idx;
 }
 
 void ChunkyProcessor::handleAsyncUpdate()
 {
-    const size_t n = recorder.length();
-    if (n >= 4)
+    // 1. A finished take lands in the Buffer and becomes the current sound.
+    if (takeReady.exchange (false) && recorder.length() >= 4)
     {
         auto data = std::make_shared<chunky::dsp::SampleData>();
         data->sampleRate = recorder.sampleRate();
+        const size_t n = recorder.length();
         data->left.assign (recorder.leftData(), recorder.leftData() + n);
         data->right.assign (recorder.rightData(), recorder.rightData() + n);
-        publish (data);
-        sampleFile = juce::File();   // a take has no file on disk yet (saving to slots comes with presets)
-        for (auto* id : { "start", "end" })   // a new take plays in full
-            if (auto* prm = apvts.getParameter (id)) prm->setValueNotifyingHost (prm->getDefaultValue());
+        store.setSample (0, 0, SlotStore::bufferSlot, data);
+        store.at (0, 0, SlotStore::bufferSlot).settings.store ({});
+        slotFiles[0][0][SlotStore::numSlots] = juce::File();
+        setSelection (SlotStore::Jammi, 0, SlotStore::bufferSlot);
     }
-    if (autoStopped.exchange (false))
-        if (auto* prm = apvts.getParameter ("record")) prm->setValueNotifyingHost (0.0f);
-}
+    if (autoStopped.exchange (false)) setParam ("record", 0.0f);
 
-bool ChunkyProcessor::isBusesLayoutSupported (const BusesLayout& l) const
-{
-    return l.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+    // 2. Selection changed: show the new slot's stored settings on the controls.
+    const auto sel = getSelection();
+    const int key = (sel.engine * SlotStore::numBanks + sel.bank) * 15 + sel.slot;
+    const auto cfg = store.at (sel.engine, sel.bank, sel.slot).settings.load();
+    setParam ("speed", cfg.speed);   setParam ("volume", cfg.volume); setParam ("pan", cfg.pan);
+    setParam ("start", cfg.start);   setParam ("end", cfg.end);
+    setParam ("attack", cfg.attack); setParam ("decay", cfg.decay);
+    setParam ("loop", cfg.loop ? 1.0f : 0.0f); setParam ("sustain", cfg.sustain ? 1.0f : 0.0f);
+    if (key == lastSelKey.load()) loadPending = false;   // otherwise the audio thread has seen a newer change
 }
 
 void ChunkyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -93,66 +148,73 @@ void ChunkyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             if (auto* param = paramByIndex[p])
                 param->setValueNotifyingHost (v);
     }
-
-    // On-screen keyboard events join the incoming MIDI
     keyboardState.processNextMidiBuffer (midi, 0, buffer.getNumSamples(), true);
 
-    sampler.setSample (currentSample.load());
+    // Slot selection: when it changes, the controls reload from the slot; otherwise the controls write into it.
+    const auto sel = getSelection();
+    const int key = (sel.engine * SlotStore::numBanks + sel.bank) * 15 + sel.slot;
+    if (key != lastSelKey.load()) { lastSelKey = key; loadPending = true; triggerAsyncUpdate(); }
+    if (! loadPending.load())
+    {
+        chunky::dsp::SlotSettings s;
+        s.speed = raw ("speed"); s.volume = raw ("volume"); s.pan = raw ("pan");
+        s.start = raw ("start"); s.end = raw ("end"); s.attack = raw ("attack"); s.decay = raw ("decay");
+        s.loop = raw ("loop") >= 0.5f; s.sustain = raw ("sustain") >= 0.5f;
+        store.at (sel.engine, sel.bank, sel.slot).settings.store (s);
+    }
+
     const int numSamples = buffer.getNumSamples();
     if (buffer.getNumChannels() < 2) { buffer.clear(); return; }
 
-    // keep the track input for recording before we replace the buffer with the sampler's output
-    const bool wantRecord = raw ("record") >= 0.5f;
     if (inputCopy.getNumSamples() >= numSamples)
         for (int ch = 0; ch < 2; ++ch)
             inputCopy.copyFrom (ch, 0, buffer, juce::jmin (ch, buffer.getNumChannels() - 1), 0, numSamples);
     buffer.clear();
 
+    const bool wantRecord = raw ("record") >= 0.5f;
     if (wantRecord && ! wasRecording) recorder.start();
-    if (! wantRecord && wasRecording) { if (recorder.stop()) triggerAsyncUpdate(); }
+    if (! wantRecord && wasRecording && recorder.stop()) { takeReady = true; triggerAsyncUpdate(); }
     wasRecording = wantRecord;
-
-    // Split the block at each note event so notes start sample-accurately.
-    chunky::dsp::SamplerParams sp;
-    sp.speed = raw ("speed");  sp.pitchSemis = raw ("pitch");
-    sp.volume = raw ("volume") * raw ("master"); sp.pan = raw ("pan");
-    sp.start = raw ("start");  sp.end = raw ("end");
-    sp.attack = raw ("attack"); sp.release = raw ("release");
-    sp.loop = raw ("loop") >= 0.5f; sp.sustain = raw ("sustain") >= 0.5f;
-    sp.padMode = raw ("padMode") >= 0.5f;
 
     float* L = buffer.getWritePointer (0);
     float* R = buffer.getWritePointer (1);
     int pos = 0;
-    auto renderTo = [&] (int end)
-    {
-        if (end > pos) { sampler.render (sp, L + pos, R + pos, end - pos); pos = end; }
-    };
+    auto renderTo = [&] (int end) { if (end > pos) { sampler.render (L + pos, R + pos, end - pos); pos = end; } };
+
     for (const auto meta : midi)
     {
         const auto m = meta.getMessage();
         renderTo (meta.samplePosition);
-        if (m.isNoteOn())       sampler.noteOn (m.getNoteNumber(), m.getFloatVelocity());
+        if (m.isNoteOn())
+        {
+            if (sel.engine == SlotStore::Jammi)
+            {
+                auto& slot = store.at (sel.engine, sel.bank, sel.slot);
+                sampler.noteOn (m.getNoteNumber(), m.getFloatVelocity(), slot.sample.load(), &slot.settings, false);
+            }
+            else if (const int k = cubbiSlotForNote (m.getNoteNumber()); k >= 0)
+            {
+                auto& slot = store.at (SlotStore::Cubbi, sel.bank, k);
+                sampler.noteOn (m.getNoteNumber(), m.getFloatVelocity(), slot.sample.load(), &slot.settings, true);
+            }
+        }
         else if (m.isNoteOff()) sampler.noteOff (m.getNoteNumber());
         else if (m.isAllNotesOff() || m.isAllSoundOff()) sampler.allNotesOff();
     }
     renderTo (numSamples);
+    buffer.applyGain (raw ("master"));
 
     if (recorder.isRecording())
     {
-        const bool resample = raw ("resample") >= 0.5f;     // Re-Sample records our own output
-        if (resample)
-        {
-            if (recorder.push (L, R, numSamples)) { autoStopped = true; wasRecording = false; triggerAsyncUpdate(); }
-        }
+        bool full;
+        if (raw ("resample") >= 0.5f) full = recorder.push (L, R, numSamples);
         else if (inputCopy.getNumSamples() >= numSamples)
         {
-            const float g = raw ("inGain");
-            inputCopy.applyGain (0, numSamples, g);
-            inputCopy.applyGain (1, numSamples, g);
-            if (recorder.push (inputCopy.getReadPointer (0), inputCopy.getReadPointer (1), numSamples))
-            { autoStopped = true; wasRecording = false; triggerAsyncUpdate(); }
+            inputCopy.applyGain (raw ("inGain"));
+            full = recorder.push (inputCopy.getReadPointer (0), inputCopy.getReadPointer (1), numSamples);
         }
+        else full = false;
+        if (full) { autoStopped = true; takeReady = true; wasRecording = false; triggerAsyncUpdate(); }
     }
 }
 
@@ -160,26 +222,70 @@ void ChunkyProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto state = apvts.copyState();
     state.appendChild (midiLearn.toValueTree(), nullptr);
-    state.setProperty ("samplePath", sampleFile.getFullPathName(), nullptr);
+
+    juce::ValueTree slotsTree ("SLOTS");
+    for (int e = 0; e < SlotStore::numEngines; ++e)
+        for (int b = 0; b < SlotStore::numBanks; ++b)
+            for (int s = 0; s < SlotStore::numSlots; ++s)
+            {
+                const auto f = slotFiles[e][b][s];
+                if (f == juce::File()) continue;
+                const auto c = store.at (e, b, s).settings.load();
+                juce::ValueTree t ("SLOT");
+                t.setProperty ("e", e, nullptr); t.setProperty ("b", b, nullptr); t.setProperty ("s", s, nullptr);
+                t.setProperty ("path", f.getFullPathName(), nullptr);
+                t.setProperty ("speed", c.speed, nullptr); t.setProperty ("volume", c.volume, nullptr);
+                t.setProperty ("pan", c.pan, nullptr);     t.setProperty ("start", c.start, nullptr);
+                t.setProperty ("end", c.end, nullptr);     t.setProperty ("attack", c.attack, nullptr);
+                t.setProperty ("decay", c.decay, nullptr); t.setProperty ("loop", c.loop, nullptr);
+                t.setProperty ("sustain", c.sustain, nullptr);
+                slotsTree.appendChild (t, nullptr);
+            }
+    state.appendChild (slotsTree, nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
 
 void ChunkyProcessor::setStateInformation (const void* data, int size)
 {
-    if (auto xml = getXmlFromBinary (data, size))
+    auto xml = getXmlFromBinary (data, size);
+    if (xml == nullptr) return;
+    auto state = juce::ValueTree::fromXml (*xml);
+
+    if (auto map = state.getChildWithName ("MIDIMAP"); map.isValid())
     {
-        auto state = juce::ValueTree::fromXml (*xml);
-        if (auto map = state.getChildWithName ("MIDIMAP"); map.isValid())
-        {
-            midiLearn.fromValueTree (map);
-            state.removeChild (map, nullptr);
-        }
-        const juce::File f (state.getProperty ("samplePath").toString());
-        if (f.existsAsFile()) loadSample (f);
-        apvts.replaceState (state);
-        if (auto* rec = apvts.getParameter ("record")) rec->setValueNotifyingHost (0.0f);   // never resume recording on load
+        midiLearn.fromValueTree (map);
+        state.removeChild (map, nullptr);
     }
+    if (auto st = state.getChildWithName ("SLOTS"); st.isValid())
+    {
+        for (auto t : st)
+        {
+            const int e = t["e"], b = t["b"], s = t["s"];
+            const juce::File f (t["path"].toString());
+            if (! f.existsAsFile()) continue;
+            std::unique_ptr<juce::AudioFormatReader> reader (audioFormats.createReaderFor (f));
+            if (reader == nullptr) continue;
+            juce::AudioBuffer<float> buf ((int) juce::jmax (1u, reader->numChannels), (int) reader->lengthInSamples);
+            reader->read (&buf, 0, (int) reader->lengthInSamples, 0, true, true);
+            auto d = std::make_shared<chunky::dsp::SampleData>();
+            d->sampleRate = reader->sampleRate;
+            const int rch = buf.getNumChannels() > 1 ? 1 : 0;
+            d->left.assign (buf.getReadPointer (0), buf.getReadPointer (0) + buf.getNumSamples());
+            d->right.assign (buf.getReadPointer (rch), buf.getReadPointer (rch) + buf.getNumSamples());
+            store.setSample (e, b, s, d);
+            slotFiles[e][b][s] = f;
+            chunky::dsp::SlotSettings c;
+            c.speed = t["speed"]; c.volume = t["volume"]; c.pan = t["pan"]; c.start = t["start"]; c.end = t["end"];
+            c.attack = t["attack"]; c.decay = t["decay"]; c.loop = t["loop"]; c.sustain = t["sustain"];
+            store.at (e, b, s).settings.store (c);
+        }
+        state.removeChild (st, nullptr);
+    }
+    apvts.replaceState (state);
+    setParam ("record", 0.0f);               // never resume recording on load
+    loadPending = true; lastSelKey = -1;     // re-sync the controls with the restored selection
+    triggerAsyncUpdate();
 }
 
 juce::AudioProcessorEditor* ChunkyProcessor::createEditor() { return new ChunkyEditor (*this); }

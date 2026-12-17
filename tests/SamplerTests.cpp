@@ -1,5 +1,6 @@
 #include "dsp/Sampler.h"
 #include "dsp/Recorder.h"
+#include "state/SlotStore.h"
 #include <cstdio>
 #include <cmath>
 
@@ -22,53 +23,81 @@ int main()
 {
     const double sr = 48000;
     auto sine = makeSine (sr, 100.0, 48000 * 2);   // 100 Hz, 2 s
-    Sampler s; s.prepare (sr); s.setSample (&sine);
-    SamplerParams p; p.loop = true; p.volume = 1.0f; p.release = 0.0f; p.sustain = true;
+    AtomicSlotSettings cfg;
+    SlotSettings st; st.loop = true; st.volume = 1.0f; st.decay = 0.0f; st.sustain = true; cfg.store (st);
+    Sampler s; s.prepare (sr);
 
-    auto renderSecond = [&] (int note)
+    auto renderSecond = [&] (int note, bool fixed)
     {
-        s.reset(); s.noteOn (note, 1.0f);
+        s.reset(); s.noteOn (note, 1.0f, &sine, &cfg, fixed);
         std::vector<float> l (48000, 0.f), r (48000, 0.f);
-        s.render (p, l.data(), r.data(), 48000);
+        s.render (l.data(), r.data(), 48000);
         return l;
     };
-    // root note -> 100 Hz ~ 100 crossings in 1 s; octave up -> ~200
-    CHECK (std::abs (zeroCrossings (renderSecond (60)) - 100) <= 2);
-    CHECK (std::abs (zeroCrossings (renderSecond (72)) - 200) <= 3);
+    // JAMMI: root key -> 100 Hz, octave up -> 200 Hz
+    CHECK (std::abs (zeroCrossings (renderSecond (60, false)) - 100) <= 2);
+    CHECK (std::abs (zeroCrossings (renderSecond (72, false)) - 200) <= 3);
+    // CUBBI (fixed pitch): key does not change pitch
+    CHECK (std::abs (zeroCrossings (renderSecond (72, true)) - 100) <= 2);
+
+    // per-slot speed applies
+    st.speed = 2.0f; cfg.store (st);
+    CHECK (std::abs (zeroCrossings (renderSecond (60, false)) - 200) <= 3);
+    st.speed = 1.0f; cfg.store (st);
 
     // polyphony: 8 notes -> 7 voices, oldest stolen
     s.reset();
-    for (int i = 0; i < 8; ++i) s.noteOn (60 + i, 1.0f);
+    for (int i = 0; i < 8; ++i) s.noteOn (60 + i, 1.0f, &sine, &cfg, false);
     CHECK (s.activeVoices() == 7);
 
-    // note-off releases and goes idle
-    s.reset(); s.noteOn (60, 1.0f); s.noteOff (60);
+    // note-off releases (key hold on)
+    s.reset(); s.noteOn (60, 1.0f, &sine, &cfg, false); s.noteOff (60);
     std::vector<float> l (4800), r (4800);
-    s.render (p, l.data(), r.data(), 4800);
+    s.render (l.data(), r.data(), 4800);
     CHECK (s.activeVoices() == 0);
 
-    // one-shot (no loop) ends at end of sample
-    p.loop = false; p.release = 0.0f; p.sustain = true;
-    s.reset(); s.noteOn (60, 1.0f);
+    // key hold OFF: note-off ignored, voice decays on its own
+    st.sustain = false; st.decay = 0.2f; cfg.store (st);
+    s.reset(); s.noteOn (60, 1.0f, &sine, &cfg, false); s.noteOff (60);
+    { std::vector<float> a (480), b (480); s.render (a.data(), b.data(), 480); }
+    CHECK (s.activeVoices() == 1);                 // still sounding right after note-off
+    { std::vector<float> a (48000), b (48000); s.render (a.data(), b.data(), 48000); }
+    CHECK (s.activeVoices() == 0);                 // decayed away by itself (0.2^2*4 = 0.16 s)
+    st.sustain = true; st.decay = 0.0f; cfg.store (st);
+
+    // loop off: plays once and ends
+    st.loop = false; cfg.store (st);
+    s.reset(); s.noteOn (60, 1.0f, &sine, &cfg, false);
     std::vector<float> l2 (48000 * 3), r2 (48000 * 3);
-    s.render (p, l2.data(), r2.data(), 48000 * 3);
+    s.render (l2.data(), r2.data(), 48000 * 3);
     CHECK (s.activeVoices() == 0);
+    st.loop = true;
 
     // reverse plays
-    p.speed = -1.0f; p.loop = true;
-    s.reset(); s.noteOn (60, 1.0f);
+    st.speed = -1.0f; cfg.store (st);
+    s.reset(); s.noteOn (60, 1.0f, &sine, &cfg, false);
     std::vector<float> l3 (1000), r3 (1000);
-    s.render (p, l3.data(), r3.data(), 1000);
+    s.render (l3.data(), r3.data(), 1000);
     float peak = 0; for (auto x : l3) peak = std::max (peak, std::fabs (x));
     CHECK (peak > 0.5f);
 
-    // pad mode: pitch ignores the key, note-off ignored
-    p.speed = 1.0f; p.loop = true; p.padMode = true;
-    CHECK (std::abs (zeroCrossings (renderSecond (60)) - zeroCrossings (renderSecond (72))) <= 2);
-    s.reset(); s.noteOn (60, 1.0f); s.noteOff (60);
-    { std::vector<float> a (480), b (480); s.render (p, a.data(), b.data(), 480); }
-    CHECK (s.activeVoices() == 1);
-    p.padMode = false;
+    // two slots keep separate settings (volume differs)
+    AtomicSlotSettings quiet; auto q = SlotSettings{}; q.volume = 0.25f; q.decay = 0.0f; quiet.store (q);
+    auto loud = SlotSettings{}; loud.volume = 1.0f; loud.decay = 0.0f; cfg.store (loud);
+    auto peakOf = [&] (const AtomicSlotSettings* c) {
+        s.reset(); s.noteOn (60, 1.0f, &sine, c, false);
+        std::vector<float> a (2000), b (2000); s.render (a.data(), b.data(), 2000);
+        float pk = 0; for (auto x : a) pk = std::max (pk, std::fabs (x)); return pk; };
+    CHECK (peakOf (&quiet) < peakOf (&cfg) * 0.5f);
+
+    // slot store: engines/banks/slots are independent, slot 14 is the shared buffer
+    chunky::SlotStore store;
+    store.setSample (0, 1, 3, std::make_shared<SampleData> (makeSine (sr, 100, 100)));
+    CHECK (store.hasSample (0, 1, 3) && ! store.hasSample (1, 1, 3) && ! store.hasSample (0, 2, 3));
+    store.setSample (1, 4, chunky::SlotStore::bufferSlot, std::make_shared<SampleData> (makeSine (sr, 100, 100)));
+    CHECK (store.hasSample (0, 0, chunky::SlotStore::bufferSlot));    // same buffer from any engine/bank
+    store.erase (0, 1, 3);
+    CHECK (! store.hasSample (0, 1, 3));
 
     // recorder
     chunky::dsp::Recorder rec; rec.prepare (1000.0, 1.0);   // 1000-frame capacity
