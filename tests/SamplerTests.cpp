@@ -2,6 +2,7 @@
 #include "dsp/Recorder.h"
 #include "state/SlotStore.h"
 #include "dsp/Effects.h"
+#include "dsp/Looper.h"
 #include <cstdio>
 #include <cmath>
 
@@ -145,6 +146,54 @@ int main()
           const double before = rms (a, N / 2, N); c.process (a.data(), b.data(), N, 0.6f); CHECK (rms (a, N / 2, N) < before * 1.4 && finite (a)); }
         { chunky::dsp::Compressor c; c.prepare (sr); auto a = tone (220), b = a; for (auto& v : a) v *= 0.9f; auto ref = a; for (auto& v : b) v *= 0.9f;
           c.process (a.data(), b.data(), N, 0.0f); CHECK (a == ref); }   // amount 0 = bypass
+    }
+
+    // Looper
+    {
+        using chunky::dsp::Looper;
+        auto sineBlock = [&] (int n, int start) { std::vector<float> x ((size_t) n); for (int i = 0; i < n; ++i) x[(size_t) i] = 0.5f * std::sin (2 * 3.14159265f * 100.0f * (float) (start + i) / 48000.0f); return x; };
+        auto make = [&] { auto* l = new Looper(); l->prepare (sr, 4.0); return std::unique_ptr<Looper> (l); };
+        auto recordSecond = [&] (Looper& lp)
+        {
+            lp.pressLoop();                                        // Empty -> Recording
+            auto in = sineBlock (48000, 0), r = in;
+            lp.process (in.data(), r.data(), 48000, 1.0f, 1.0f, 0.0f);
+            lp.pressLoop();                                        // Recording -> Overdub, length fixed
+        };
+        auto silent = [] (int n) { return std::vector<float> ((size_t) n, 0.0f); };
+
+        { auto lp = make(); recordSecond (*lp);
+          CHECK (lp->state() == Looper::Overdub && lp->length() == 48000);
+          auto a = silent (48000), b = silent (48000);
+          lp->process (a.data(), b.data(), 48000, 1.0f, 1.0f, 0.0f);
+          CHECK (std::abs (zeroCrossings (a) - 100) <= 3);       // plays the recorded loop back at 1x
+
+          auto c = silent (48000), d = silent (48000);           // 2x speed -> an octave up
+          lp->process (c.data(), d.data(), 48000, 2.0f, 1.0f, 0.0f);
+          for (int pass = 0; pass < 2; ++pass) { auto e = silent (48000), f = silent (48000); lp->process (e.data(), f.data(), 48000, 2.0f, 1.0f, 0.0f);
+            if (pass == 1) CHECK (std::abs (zeroCrossings (e) - 200) <= 6); } }
+
+        { auto lp = make(); recordSecond (*lp);                  // overdub decay: feedback 0.5 halves material every pass
+          float first = 0, last = 0;
+          for (int pass = 0; pass < 3; ++pass) { auto a = silent (48000), b = silent (48000);
+            lp->process (a.data(), b.data(), 48000, 1.0f, 0.5f, 0.0f);
+            float pk = 0; for (auto v : a) pk = std::max (pk, std::fabs (v)); if (pass == 0) first = pk; last = pk; }
+          CHECK (first > 0.4f && last < first * 0.45f); }
+
+        { auto lp = make(); recordSecond (*lp);                  // reverse playback produces sound too
+          auto a = silent (4800), b = silent (4800); lp->process (a.data(), b.data(), 4800, -1.0f, 1.0f, 0.0f);
+          float pk = 0; for (auto v : a) pk = std::max (pk, std::fabs (v)); CHECK (pk > 0.2f); }
+
+        { auto lp = make(); recordSecond (*lp);                  // Overdub -> Playing -> Paused: output winds down to silence
+          lp->pressPlay(); CHECK (lp->state() == Looper::Playing);
+          lp->pressPlay(); CHECK (lp->state() == Looper::Paused);
+          auto a = silent (48000 * 2), b = silent (48000 * 2); lp->process (a.data(), b.data(), 48000 * 2, 1.0f, 1.0f, 0.0f);
+          float pk = 0; for (size_t i = 48000 * 2 - 2000; i < a.size(); ++i) pk = std::max (pk, std::fabs (a[i])); CHECK (pk < 0.05f);
+          lp->pressPlay(); CHECK (lp->state() == Looper::Playing); }
+
+        { auto lp = make(); recordSecond (*lp); lp->eraseAll(); CHECK (lp->state() == Looper::Empty && lp->length() == 0);
+          lp->armCue(); CHECK (lp->state() == Looper::Armed);                 // record cue waits for the first note
+          lp->noteTriggered(); CHECK (lp->state() == Looper::Recording); }
     }
 
     std::printf (failures ? "%d FAILURES\n" : "All Sampler tests passed\n", failures);

@@ -38,6 +38,7 @@ void ChunkyProcessor::prepareToPlay (double sr, int samplesPerBlock)
 {
     sampler.prepare (sr);
     fx.prepare (sr);
+    looper.prepare (sr, 60.0);            // up to 60 s of loop, allocated here
     masterComp.prepare (sr);
     recorder.prepare (sr, 30.0);          // up to 30 s per take; allocated here, never on the audio thread
     inputCopy.setSize (2, samplesPerBlock > 0 ? samplesPerBlock : 4096);
@@ -190,6 +191,7 @@ void ChunkyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         renderTo (meta.samplePosition);
         if (m.isNoteOn())
         {
+            looper.noteTriggered();
             if (sel.engine == SlotStore::Jammi)
             {
                 auto& slot = store.at (sel.engine, sel.bank, sel.slot);
@@ -216,12 +218,55 @@ void ChunkyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     if (haveInput && ((route == 1 && recMode) || route == 2))
         for (int ch = 0; ch < 2; ++ch) buffer.addFrom (ch, 0, inputCopy, ch, 0, numSamples, inG);
 
-    // Multi-FX chain: delay+reverb -> tape -> filter, then the master compressor
+    // Looper keys: a 0 -> 1 edge is a press. Shift+Play lowers the overdub level, Shift+Loop raises it.
+    {
+        const bool lk = raw ("loopKey") >= 0.5f, pk = raw ("playKey") >= 0.5f, sh = raw ("shiftHeld") >= 0.5f;
+        auto stepDecay = [this] (float d)
+        {
+            if (auto* prm = apvts.getParameter ("loopDecay"))
+                prm->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, prm->getValue() + d));
+        };
+        if (lk && ! prevLoopKey)
+        {
+            if (sh) stepDecay (0.1f);
+            else if (pk) looper.armCue();             // hold Play, press Loop: wait for the first note
+            else looper.pressLoop();
+        }
+        if (pk && ! prevPlayKey)
+        {
+            if (sh) stepDecay (-0.1f);
+            else if (! lk) looper.pressPlay();
+        }
+        prevLoopKey = lk; prevPlayKey = pk;
+
+        if (lk && pk && ! sh)                          // hold both for 2 seconds: erase
+        {
+            bothHeldSamples += numSamples;
+            if (bothHeldSamples > (int) (2.0 * getSampleRate()) && ! eraseDone) { looper.eraseAll(); eraseDone = true; }
+        }
+        else { bothHeldSamples = 0; eraseDone = false; }
+    }
+
+    // Transport knob: looper speed while playing, manual scrub while paused
+    const float loopSpeed = raw ("loopSpeed");
+    const bool paused = looper.state() == chunky::dsp::Looper::Paused;
+    if (paused && ! wasPaused) speedAtPause = lastLoopSpeed;
+    const float scrubDelta = paused ? loopSpeed - lastLoopSpeed : 0.0f;
+    lastLoopSpeed = loopSpeed;
+    wasPaused = paused;
+
+    // Multi-FX chain (pre- or post-looper), looper, then the master compressor
     chunky::dsp::FxParams fp;
     fp.delayAmount = raw ("delaySend"); fp.delayTime = raw ("delayTime");
     fp.tapeDrive = raw ("tapeDrive");   fp.wowFlutter = raw ("wowFlutter");
     fp.filter = raw ("filter");         fp.resonance = raw ("resonance");
-    fx.process (L, R, numSamples, fp);
+    const bool fxPost = raw ("fxPost") >= 0.5f;
+    if (! fxPost) fx.process (L, R, numSamples, fp);
+    looper.process (L, R, numSamples, loopSpeed, raw ("loopDecay"), scrubDelta);
+    if (fxPost) fx.process (L, R, numSamples, fp);
+    if (looper.needsSpeedRestore())                // leaving pause: put the transport back where it was
+        if (auto* prm = apvts.getParameter ("loopSpeed")) { prm->setValueNotifyingHost (prm->convertTo0to1 (speedAtPause)); lastLoopSpeed = speedAtPause; }
+    looperState = (int) looper.state(); looperPos = looper.position();
     masterComp.process (L, R, numSamples, raw ("comp"));
 
     if (haveInput && route == 0 && recMode)

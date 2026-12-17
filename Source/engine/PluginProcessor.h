@@ -5,6 +5,7 @@
 #include "../dsp/Sampler.h"
 #include "../dsp/Recorder.h"
 #include "../dsp/Effects.h"
+#include "../dsp/Looper.h"
 #include "../state/SlotStore.h"
 
 class ChunkyProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
@@ -41,6 +42,10 @@ public:
     bool loadSample (const juce::File&);
     juce::String getSelectedSampleName() const;
 
+    /** For the UI: looper state (see chunky::dsp::Looper::State) and playhead 0..1. */
+    std::atomic<int> looperState { 0 };
+    std::atomic<float> looperPos { 0.0f };
+
     chunky::SlotStore store;
     juce::MidiKeyboardState keyboardState;
     juce::AudioProcessorValueTreeState apvts;
@@ -57,6 +62,10 @@ private:
     chunky::dsp::Sampler sampler;
     chunky::dsp::Recorder recorder;
     chunky::dsp::FxChain fx;
+    chunky::dsp::Looper looper;
+    bool prevLoopKey = false, prevPlayKey = false, eraseDone = false, wasPaused = false;
+    int bothHeldSamples = 0;
+    float lastLoopSpeed = 1.0f, speedAtPause = 1.0f;
     chunky::dsp::Compressor masterComp;
     juce::AudioBuffer<float> inputCopy;
     juce::AudioFormatManager audioFormats;

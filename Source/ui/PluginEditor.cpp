@@ -23,11 +23,12 @@ ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
     : AudioProcessorEditor (&p), proc (p), keys (p.keyboardState),
       mainKey (p.apvts),
       modePad   (p.apvts, "recMode", "REC MODE", juce::Colour (0xffff5a5a), p.midiLearn, ids::indexOf ("recMode")),
-      loopPad   (p.apvts, "loop",    "REPEAT", juce::Colour (0xffffc84a), p.midiLearn, ids::indexOf ("loop")),
-      sustainPad(p.apvts, "sustain", "HOLD",  juce::Colour (0xff5cc8ff), p.midiLearn, ids::indexOf ("sustain")),
+      loopPad   (p.apvts, "loopKey", "LOOP",  juce::Colour (0xffffc84a), p.midiLearn, ids::indexOf ("loopKey")),
+      playPad   (p.apvts, "playKey", "PLAY/PAUSE", juce::Colour (0xff4fd8e6), p.midiLearn, ids::indexOf ("playKey")),
       recPad    (p.apvts, "record",  "REC",   juce::Colour (0xffff5a5a), p.midiLearn, ids::indexOf ("record")),
       resamplePad (p.apvts, "resample", "RE-SAMPLE", juce::Colour (0xffe056ff), p.midiLearn, ids::indexOf ("resample")),
       latchPad  (p.apvts, "recLatch", "LATCH", juce::Colour (0xff8fe8ff), p.midiLearn, ids::indexOf ("recLatch")),
+      fxPosPad  (p.apvts, "fxPost", "FX POST", juce::Colour (0xffb7ff6a), p.midiLearn, ids::indexOf ("fxPost")),
       slotStrip (p)
 {
     setLookAndFeel (&lnf);
@@ -81,8 +82,22 @@ ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
     };
 
     addAndMakeVisible (keys);
-    addAndMakeVisible (mainKey); addAndMakeVisible (modePad); addAndMakeVisible (latchPad); addAndMakeVisible (loopPad); addAndMakeVisible (sustainPad);
-    addAndMakeVisible (recPad); addAndMakeVisible (resamplePad); addAndMakeVisible (latchPad); addAndMakeVisible (slotStrip);
+    addAndMakeVisible (mainKey); addAndMakeVisible (modePad); addAndMakeVisible (latchPad); addAndMakeVisible (loopPad);
+    // Looper keys are momentary and show the looper state: Loop = red recording / yellow overdubbing / white playing.
+    loopPad.momentary = playPad.momentary = true;
+    loopPad.litFn = [this] { return proc.looperState.load() >= 2; };
+    loopPad.colourFn = [this]
+    {
+        switch (proc.looperState.load())
+        {
+            case 1:  return juce::Colour (0xffff9a3c);   // armed (record cue)
+            case 2:  return juce::Colour (0xffff4a4a);   // recording
+            case 3:  return juce::Colour (0xffffc84a);   // overdubbing
+            default: return juce::Colour (0xfff2f2f2);   // playing / paused
+        }
+    };
+    playPad.litFn = [this] { return proc.looperState.load() == 4 || proc.looperState.load() == 3; }; addAndMakeVisible (playPad);
+    addAndMakeVisible (recPad); addAndMakeVisible (resamplePad); addAndMakeVisible (latchPad); addAndMakeVisible (fxPosPad); addAndMakeVisible (slotStrip);
 
     performTab.setClickingTogglesState (true); editTab.setClickingTogglesState (true);
     performTab.setRadioGroupId (7); editTab.setRadioGroupId (7);
@@ -130,12 +145,13 @@ void ChunkyEditor::updateView()
     for (int i = 0; i < knobs.size(); ++i)
     {
         const juce::String id (ids::all[i].id);
-        const bool isToggle = id == "loop" || id == "sustain" || id == "record" || id == "resample" || id == "recMode" || id == "recLatch";
+        const bool isToggle = id == "loop" || id == "sustain" || id == "record" || id == "resample" || id == "recMode" || id == "recLatch"
+                              || id == "loopKey" || id == "playKey" || id == "shiftHeld" || id == "fxPost";
         knobs[i]->setVisible (! performView && ! isToggle);
     }
     for (auto* e : encoders) e->setVisible (performView);
     mainKey.setVisible (performView); modePad.setVisible (performView);
-    loopPad.setVisible (performView); sustainPad.setVisible (performView);
+    loopPad.setVisible (performView); playPad.setVisible (performView);
     resized();
     repaint();
 }
@@ -195,6 +211,7 @@ void ChunkyEditor::resized()
     resamplePad.setBounds (bottom.removeFromRight (100));
     recPad.setBounds (bottom.removeFromRight (70));
     latchPad.setBounds (bottom.removeFromRight (80));
+    fxPosPad.setBounds (bottom.removeFromRight (80));
     sampleLabel.setBounds (bottom);
 
     if (performView)
@@ -209,7 +226,7 @@ void ChunkyEditor::resized()
             place (*encoders[i], slots[i].cx, slots[i].cy + 16, slots[i].w, slots[i].h);
         place (modePad,    188, 628, 58, 58);
         place (mainKey,    262, 628, 78, 78);
-        place (sustainPad, 910, 628, 62, 62);
+        place (playPad,    910, 628, 62, 62);
         place (loopPad,    975, 628, 62, 62);
         keys.setBounds (juce::Rectangle<float> (1020.0f * s, 165.0f * s).withCentre (pt (650, 770)).toNearestInt());
     }
@@ -231,6 +248,10 @@ void ChunkyEditor::resized()
 
 void ChunkyEditor::timerCallback()
 {
+    // Tell the engine whether Shift is held (big key in Play mode, or the computer Shift key)
+    if (auto* sh = proc.apvts.getParameter ("shiftHeld"))
+        if ((sh->getValue() >= 0.5f) != shiftNow()) sh->setValueNotifyingHost (shiftNow() ? 1.0f : 0.0f);
+
     auto& m = proc.midiLearn;
     const int c = m.getChangeCounter();
     sampleLabel.setText (proc.getSelectedSampleName(), juce::dontSendNotification);

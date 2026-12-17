@@ -64,7 +64,7 @@ private:
     juce::OwnedArray<Encoder> encoders;        // Perform view: six paged encoders
     KeyPad keys;
     MainKey mainKey;
-    MappableToggle modePad, loopPad, sustainPad, recPad, resamplePad, latchPad;
+    MappableToggle modePad, loopPad, playPad, recPad, resamplePad, latchPad, fxPosPad;
     SlotStrip slotStrip;
     bool shiftNow() const;
     bool performView = true;

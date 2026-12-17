@@ -100,6 +100,9 @@ class MappableToggle : public juce::Component, private juce::Timer
 {
 public:
     std::function<void (bool)> onChange;
+    bool momentary = false;                          // press = 1, release = 0 (looper keys)
+    std::function<juce::Colour()> colourFn;           // optional: colour follows state
+    std::function<bool()> litFn;                      // optional: lit state (default: parameter value)
 
     MappableToggle (juce::AudioProcessorValueTreeState& a, const juce::String& paramID, const juce::String& label,
                     juce::Colour colour, chunky::MidiLearn& ml, int paramIndex)
@@ -115,12 +118,13 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto b = getLocalBounds().toFloat().reduced (3.0f);
-        const bool on = isOn();
+        const bool on = litFn ? litFn() : isOn();
+        const juce::Colour tint = colourFn ? colourFn() : col;
         const bool learn = midi.isLearnModeEnabled() && id.isNotEmpty();
         const bool armed = id.isNotEmpty() && midi.getLearningParam() == index;
         g.setColour (juce::Colour (0x88000000));
         g.fillRoundedRectangle (b.translated (0, 2), 8.0f);
-        g.setColour (on ? col : col.withMultipliedBrightness (0.45f).withMultipliedSaturation (0.7f));
+        g.setColour (on ? tint : tint.withMultipliedBrightness (0.45f).withMultipliedSaturation (0.7f));
         g.fillRoundedRectangle (b, 8.0f);
         g.setColour (juce::Colours::black.withAlpha (0.7f));
         g.drawRoundedRectangle (b, 8.0f, 2.0f);
@@ -159,8 +163,14 @@ public:
         if (id.isNotEmpty() && midi.isLearnModeEnabled()) { midi.startLearning (index); return; }
 
         if (id.isEmpty()) plainState = ! plainState;
-        else if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (isOn() ? 0.0f : 1.0f);
+        else if (auto* p = apvts.getParameter (id)) { p->beginChangeGesture(); p->setValueNotifyingHost (momentary ? 1.0f : (isOn() ? 0.0f : 1.0f)); if (! momentary) p->endChangeGesture(); }
         if (onChange) onChange (isOn());
+        repaint();
+    }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (momentary && id.isNotEmpty())
+            if (auto* p = apvts.getParameter (id)) { p->setValueNotifyingHost (0.0f); p->endChangeGesture(); }
         repaint();
     }
 

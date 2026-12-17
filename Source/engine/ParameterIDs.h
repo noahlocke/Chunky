@@ -35,6 +35,11 @@ namespace ids
         { "sustain",    "Sustain",       0.0f,  1.0f,   1.0f },
         { "record",     "Record",        0.0f,  1.0f,   0.0f },
         { "resample",   "Re-Sample",     0.0f,  1.0f,   0.0f },
+        // Looper keys (momentary: a 0 -> 1 edge is a key press, so a CC or the on-screen pad both work)
+        { "loopKey",    "Loop Key",      0.0f,  1.0f,   0.0f },
+        { "playKey",    "Play/Pause Key",0.0f,  1.0f,   0.0f },
+        { "shiftHeld",  "Shift Held",    0.0f,  1.0f,   0.0f },
+        { "fxPost",     "FX Post-Looper",0.0f,  1.0f,   0.0f },
         // Mode / options
         { "recMode",    "Record Mode",   0.0f,  1.0f,   0.0f },
         { "recLatch",   "Record Latch",  0.0f,  1.0f,   0.0f },
