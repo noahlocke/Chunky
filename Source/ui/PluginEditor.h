@@ -61,7 +61,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::OwnedArray<MappableKnob> knobs;
     KeyPad keys;
-    MappableToggle shiftPad, loopPad, sustainPad;
+    MappableToggle shiftPad, loopPad, sustainPad, recPad, resamplePad, padModePad;
     bool performView = true;
     int lastChange = -1;
 };

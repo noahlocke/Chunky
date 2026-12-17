@@ -26,6 +26,7 @@ juce_add_plugin(Chunky
 
 target_sources(Chunky PRIVATE
     Source/dsp/Sampler.h
+    Source/dsp/Recorder.h
     Source/engine/ParameterIDs.h
     Source/engine/MidiLearn.h
     Source/engine/MidiLearn.cpp

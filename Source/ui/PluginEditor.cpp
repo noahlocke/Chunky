@@ -24,7 +24,10 @@ ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
     : AudioProcessorEditor (&p), proc (p), keys (p.keyboardState),
       shiftPad  (p.apvts, {},        "SHIFT", juce::Colour (0xff5ee0c4), p.midiLearn, -1),
       loopPad   (p.apvts, "loop",    "LOOP",  juce::Colour (0xffffc84a), p.midiLearn, indexOf ("loop")),
-      sustainPad(p.apvts, "sustain", "HOLD",  juce::Colour (0xff5cc8ff), p.midiLearn, indexOf ("sustain"))
+      sustainPad(p.apvts, "sustain", "HOLD",  juce::Colour (0xff5cc8ff), p.midiLearn, indexOf ("sustain")),
+      recPad    (p.apvts, "record",  "REC",   juce::Colour (0xffff5a5a), p.midiLearn, indexOf ("record")),
+      resamplePad (p.apvts, "resample", "RE-SAMPLE", juce::Colour (0xffe056ff), p.midiLearn, indexOf ("resample")),
+      padModePad (p.apvts, "padMode", "PAD MODE", juce::Colour (0xff5cf29a), p.midiLearn, indexOf ("padMode"))
 {
     setLookAndFeel (&lnf);
     lnf.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xffe4e4e6));
@@ -42,6 +45,7 @@ ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
     addAndMakeVisible (keys);
     shiftPad.onChange = [this] (bool) { updateView(); };
     addAndMakeVisible (shiftPad); addAndMakeVisible (loopPad); addAndMakeVisible (sustainPad);
+    addAndMakeVisible (recPad); addAndMakeVisible (resamplePad); addAndMakeVisible (padModePad);
 
     performTab.setClickingTogglesState (true); editTab.setClickingTogglesState (true);
     performTab.setRadioGroupId (7); editTab.setRadioGroupId (7);
@@ -87,7 +91,12 @@ juce::Rectangle<int> ChunkyEditor::panelRect() const
 void ChunkyEditor::updateView()
 {
     const bool shift = shiftPad.isOn();
-    for (auto* k : knobs) k->setVisible (! performView);
+    for (int i = 0; i < knobs.size(); ++i)
+    {
+        const juce::String id (ids::all[i].id);
+        const bool isToggle = id == "loop" || id == "sustain" || id == "record" || id == "resample" || id == "padMode";
+        knobs[i]->setVisible (! performView && ! isToggle);
+    }
     if (performView)
         for (auto& s : slots)
         {
@@ -150,6 +159,9 @@ void ChunkyEditor::resized()
 
     auto bottom = getLocalBounds().removeFromBottom (32).reduced (14, 2);
     loadButton.setBounds (bottom.removeFromLeft (110).reduced (2));
+    padModePad.setBounds (bottom.removeFromRight (90));
+    resamplePad.setBounds (bottom.removeFromRight (100));
+    recPad.setBounds (bottom.removeFromRight (70));
     sampleLabel.setBounds (bottom);
 
     if (performView)
@@ -176,8 +188,13 @@ void ChunkyEditor::resized()
         keys.setBounds (area.removeFromBottom (juce::jmin (150, area.getHeight() / 3)));
         const int cols = 7, rows = (ids::numParams + cols - 1) / cols;
         const int w = area.getWidth() / cols, h = area.getHeight() / rows;
+        int slot = 0;
         for (int i = 0; i < knobs.size(); ++i)
-            knobs[i]->setBounds (area.getX() + (i % cols) * w, area.getY() + (i / cols) * h, w, h);
+        {
+            if (! knobs[i]->isVisible()) continue;
+            knobs[i]->setBounds (area.getX() + (slot % cols) * w, area.getY() + (slot / cols) * h, w, h);
+            ++slot;
+        }
     }
 }
 

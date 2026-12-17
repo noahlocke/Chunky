@@ -1,4 +1,5 @@
 #include "dsp/Sampler.h"
+#include "dsp/Recorder.h"
 #include <cstdio>
 #include <cmath>
 
@@ -60,6 +61,23 @@ int main()
     s.render (p, l3.data(), r3.data(), 1000);
     float peak = 0; for (auto x : l3) peak = std::max (peak, std::fabs (x));
     CHECK (peak > 0.5f);
+
+    // pad mode: pitch ignores the key, note-off ignored
+    p.speed = 1.0f; p.loop = true; p.padMode = true;
+    CHECK (std::abs (zeroCrossings (renderSecond (60)) - zeroCrossings (renderSecond (72))) <= 2);
+    s.reset(); s.noteOn (60, 1.0f); s.noteOff (60);
+    { std::vector<float> a (480), b (480); s.render (p, a.data(), b.data(), 480); }
+    CHECK (s.activeVoices() == 1);
+    p.padMode = false;
+
+    // recorder
+    chunky::dsp::Recorder rec; rec.prepare (1000.0, 1.0);   // 1000-frame capacity
+    std::vector<float> in (300, 0.5f);
+    rec.start(); rec.push (in.data(), in.data(), 300); CHECK (rec.stop() && rec.length() == 300);
+    rec.start(); bool full = false;
+    for (int i = 0; i < 5; ++i) full = rec.push (in.data(), in.data(), 300) || full;
+    CHECK (full && rec.length() == 1000 && ! rec.isRecording() && rec.hitLimitSinceStart());
+    CHECK (rec.leftData()[999] == 0.5f);
 
     std::printf (failures ? "%d FAILURES\n" : "All Sampler tests passed\n", failures);
     return failures ? 1 : 0;

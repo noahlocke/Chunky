@@ -33,6 +33,9 @@ namespace ids
         // Switches (>= 0.5 is on); kept as floats so every control is MIDI-mappable
         { "loop",       "Loop",          0.0f,  1.0f,   0.0f },
         { "sustain",    "Sustain",       0.0f,  1.0f,   1.0f },
+        { "record",     "Record",        0.0f,  1.0f,   0.0f },
+        { "resample",   "Re-Sample",     0.0f,  1.0f,   0.0f },
+        { "padMode",    "Pad Mode",      0.0f,  1.0f,   0.0f },
     };
     inline constexpr int numParams = (int) (sizeof (all) / sizeof (all[0]));
 }

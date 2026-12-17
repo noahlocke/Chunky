@@ -28,6 +28,7 @@ struct SamplerParams
     float release = 0.2f;     // 0..1 (squared -> up to 4 s)
     bool loop = false;
     bool sustain = true;      // hold until note-off; false = play region once
+    bool padMode = false;     // one-shot at fixed pitch (note ignored), note-off ignored
     int rootNote = 60;
 };
 
@@ -91,11 +92,11 @@ public:
         for (auto& v : voices)
         {
             if (v.stage == Idle) continue;
-            if (v.needsInit) { v.pos = reverse ? s1 - 1.0 : s0; v.needsInit = false; v.noteOffIgnored = ! p.sustain; }
-            if (v.releaseRequested && p.sustain && v.stage != Release) v.stage = Release;
+            if (v.needsInit) { v.pos = reverse ? s1 - 1.0 : s0; v.needsInit = false; v.noteOffIgnored = ! p.sustain || p.padMode; }
+            if (v.releaseRequested && ! v.noteOffIgnored && v.stage != Release) v.stage = Release;
             v.releaseRequested = false;
 
-            const double ratio = spd * std::pow (2.0, (v.note - p.rootNote + p.pitchSemis) / 12.0) * rateRatio;
+            const double ratio = spd * std::pow (2.0, ((p.padMode ? 0 : v.note - p.rootNote) + p.pitchSemis) / 12.0) * rateRatio;
             const double step = reverse ? -ratio : ratio;
 
             for (int i = 0; i < numSamples; ++i)

@@ -3,12 +3,13 @@
 #include "MidiLearn.h"
 #include "ParameterIDs.h"
 #include "../dsp/Sampler.h"
+#include "../dsp/Recorder.h"
 
-class ChunkyProcessor : public juce::AudioProcessor
+class ChunkyProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
 {
 public:
     ChunkyProcessor();
-    ~ChunkyProcessor() override = default;
+    ~ChunkyProcessor() override { cancelPendingUpdate(); }
 
     void prepareToPlay (double, int) override;
     void releaseResources() override {}
@@ -43,6 +44,14 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     juce::RangedAudioParameter* paramByIndex[ids::numParams] {};
     float raw (const char* id) const { return apvts.getRawParameterValue (id)->load(); }
+
+    void handleAsyncUpdate() override;   // message thread: turn a finished take into the current sample
+    void publish (std::shared_ptr<chunky::dsp::SampleData>);
+
+    chunky::dsp::Recorder recorder;
+    juce::AudioBuffer<float> inputCopy;
+    bool wasRecording = false;
+    std::atomic<bool> autoStopped { false };
 
     chunky::dsp::Sampler sampler;
     std::atomic<const chunky::dsp::SampleData*> currentSample { nullptr };
