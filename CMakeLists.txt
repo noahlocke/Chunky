@@ -22,6 +22,8 @@ juce_add_plugin(Chunky
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
     AU_MAIN_TYPE kAudioUnitType_MusicDevice
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Chunky records audio from your input into the sampler."
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 target_sources(Chunky PRIVATE
