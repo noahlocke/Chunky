@@ -48,7 +48,7 @@ private:
     juce::Rectangle<int> cell (int i) const
     {
         // [JAMMI][CUBBI] gap [A..E] gap [1..14][BUF]
-        const float w = (float) getWidth() / ((float) numCells() + 1.5f);
+        const float w = (float) getWidth() / ((float) numCells() + 3.2f);
         float x = (float) i * w + (i >= 2 ? w * 0.5f : 0.0f) + (i >= 7 ? w * 0.5f : 0.0f);
         const float cw = (i < 2) ? w * 1.4f : w;
         if (i == 1) x += w * 0.4f;

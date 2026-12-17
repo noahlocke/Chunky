@@ -3,12 +3,12 @@
 // Perform view: six paged encoders laid out like a compact hardware faceplate.
 struct Slot { const char* name; float cx, cy, w, h; juce::uint32 colour; };
 static const Slot slots[] = {
-    { "SPEED",  345, 628,  86, 104, 0xffe4e4e6 },
-    { "START",  458, 628,  86, 104, 0xffe4e4e6 },
-    { "END",    572, 628,  86, 104, 0xffe4e4e6 },
-    { "FX",     683, 628,  86, 104, 0xffe4e4e6 },
-    { "LOOP",   808, 628, 132, 150, 0xffff6f59 },
-    { "LEVEL", 1120, 622,  86, 104, 0xffe4e4e6 },
+    { "SPEED",  345, 625, 100, 110, 0xffe4e4e6 },
+    { "START",  458, 625, 100, 110, 0xffe4e4e6 },
+    { "END",    572, 625, 100, 110, 0xffe4e4e6 },
+    { "FX",     683, 625, 100, 110, 0xffe4e4e6 },
+    { "LOOP",   808, 628, 140, 132, 0xffff6f59 },
+    { "LEVEL", 1120, 622, 100, 110, 0xffe4e4e6 },
 };
 struct Led { float x, y; juce::uint32 c; };
 static const Led leds[] = { {258,560,0xffe056ff}, {355,560,0xff5cf29a}, {464,560,0xffffc84a},
@@ -22,9 +22,9 @@ bool ChunkyEditor::shiftNow() const
 ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
     : AudioProcessorEditor (&p), proc (p), keys (p.keyboardState),
       mainKey (p.apvts),
-      modePad   (p.apvts, "recMode", "REC MODE", juce::Colour (0xffff5a5a), p.midiLearn, ids::indexOf ("recMode")),
+      modePad   (p.apvts, "recMode", "MODE", juce::Colour (0xffff5a5a), p.midiLearn, ids::indexOf ("recMode")),
       loopPad   (p.apvts, "loopKey", "LOOP",  juce::Colour (0xffffc84a), p.midiLearn, ids::indexOf ("loopKey")),
-      playPad   (p.apvts, "playKey", "PLAY/PAUSE", juce::Colour (0xff4fd8e6), p.midiLearn, ids::indexOf ("playKey")),
+      playPad   (p.apvts, "playKey", "PLAY", juce::Colour (0xff4fd8e6), p.midiLearn, ids::indexOf ("playKey")),
       recPad    (p.apvts, "record",  "REC",   juce::Colour (0xffff5a5a), p.midiLearn, ids::indexOf ("record")),
       resamplePad (p.apvts, "resample", "RE-SAMPLE", juce::Colour (0xffe056ff), p.midiLearn, ids::indexOf ("resample")),
       latchPad  (p.apvts, "recLatch", "LATCH", juce::Colour (0xff8fe8ff), p.midiLearn, ids::indexOf ("recLatch")),
@@ -113,7 +113,7 @@ ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
                               [this] (const juce::FileChooser& fc) { if (fc.getResult().existsAsFile()) loadFile (fc.getResult()); });
     };
     addAndMakeVisible (loadButton);
-    sampleLabel.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
+    sampleLabel.setColour (juce::Label::textColourId, juce::Colour (0xff2a2a30));
     sampleLabel.setText (p.getSelectedSampleName(), juce::dontSendNotification);
     addAndMakeVisible (sampleLabel);
 
@@ -122,7 +122,7 @@ ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
     addAndMakeVisible (learnButton);
     clearAllButton.onClick = [this] { proc.midiLearn.clearAll(); };
     addAndMakeVisible (clearAllButton);
-    status.setColour (juce::Label::textColourId, juce::Colours::darkgrey);
+    status.setColour (juce::Label::textColourId, juce::Colour (0xff44444c));
     addAndMakeVisible (status);
 
     setResizable (true, true);
@@ -186,13 +186,6 @@ void ChunkyEditor::paint (juce::Graphics& g)
         g.setColour (juce::Colour (l.c));
         g.fillEllipse (juce::Rectangle<float> (r * 1.6f, r * 1.6f).withCentre (c));
     }
-    g.setColour (juce::Colours::white.withAlpha (0.55f));
-    g.setFont (juce::FontOptions (juce::jmax (9.0f, 12.0f * s), juce::Font::bold));
-    for (auto& sl : slots)
-    {
-        auto c = pt (sl.cx, 575.0f);
-        g.drawText (sl.name, juce::Rectangle<float> (90 * s, 14 * s).withCentre (c).toNearestInt(), juce::Justification::centred);
-    }
 }
 
 void ChunkyEditor::resized()
@@ -223,12 +216,12 @@ void ChunkyEditor::resized()
         { c.setBounds (juce::Rectangle<float> (w * s, h * s).withCentre (pt (cx, cy)).toNearestInt()); };
 
         for (int i = 0; i < encoders.size(); ++i)
-            place (*encoders[i], slots[i].cx, slots[i].cy + 16, slots[i].w, slots[i].h);
-        place (modePad,    188, 628, 58, 58);
+            place (*encoders[i], slots[i].cx, slots[i].cy, slots[i].w, slots[i].h);
+        place (modePad,    188, 628, 62, 62);
         place (mainKey,    262, 628, 78, 78);
         place (playPad,    910, 628, 62, 62);
         place (loopPad,    975, 628, 62, 62);
-        keys.setBounds (juce::Rectangle<float> (1020.0f * s, 165.0f * s).withCentre (pt (650, 770)).toNearestInt());
+        keys.setBounds (juce::Rectangle<float> (1020.0f * s, 158.0f * s).withCentre (pt (650, 779)).toNearestInt());
     }
     else
     {

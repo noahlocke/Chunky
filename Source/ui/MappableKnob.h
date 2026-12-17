@@ -135,7 +135,7 @@ public:
         }
         g.setColour (juce::Colours::black.withAlpha (0.85f));
         g.setFont (juce::FontOptions (juce::jmin (13.0f, b.getHeight() * 0.28f), juce::Font::bold));
-        g.drawText (text, b.toNearestInt(), juce::Justification::centred);
+        g.drawFittedText (text, b.reduced (3.0f, 0.0f).toNearestInt(), juce::Justification::centred, 2, 0.7f);
         const int cc = id.isNotEmpty() ? midi.getCCForParam (index) : -1;
         if (armed || cc >= 0)
         {
