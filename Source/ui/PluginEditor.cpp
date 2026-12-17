@@ -3,16 +3,16 @@
 // Perform view: six paged encoders laid out like a compact hardware faceplate.
 struct Slot { const char* name; float cx, cy, w, h; juce::uint32 colour; };
 static const Slot slots[] = {
-    { "SPEED",  345, 625, 100, 110, 0xffe4e4e6 },
-    { "START",  458, 625, 100, 110, 0xffe4e4e6 },
-    { "END",    572, 625, 100, 110, 0xffe4e4e6 },
+    { "SPEED",  356, 625, 100, 110, 0xffe4e4e6 },
+    { "START",  465, 625, 100, 110, 0xffe4e4e6 },
+    { "END",    574, 625, 100, 110, 0xffe4e4e6 },
     { "FX",     683, 625, 100, 110, 0xffe4e4e6 },
-    { "LOOP",   808, 628, 140, 132, 0xffff6f59 },
-    { "LEVEL", 1120, 622, 100, 110, 0xffe4e4e6 },
+    { "LOOP",   813, 630, 142, 134, 0xffff6f59 },
+    { "LEVEL", 1106, 625, 100, 110, 0xffe4e4e6 },
 };
 struct Led { float x, y; juce::uint32 c; };
-static const Led leds[] = { {258,560,0xffe056ff}, {355,560,0xff5cf29a}, {464,560,0xffffc84a},
-                            {574,560,0xffff5a5a}, {683,560,0xff5cc8ff}, {1106,560,0xffffe45c} };
+static const Led leds[] = { {259,561,0xffe056ff}, {356,561,0xff5cf29a}, {465,561,0xffffc84a},
+                            {574,561,0xffff5a5a}, {683,561,0xff5cc8ff}, {1106,561,0xffffe45c} };
 
 bool ChunkyEditor::shiftNow() const
 {

@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "../ui/PluginEditor.h"
+#include "DefaultMidiMap.h"
 
 using chunky::SlotStore;
 
@@ -23,6 +24,7 @@ ChunkyProcessor::ChunkyProcessor()
     for (int i = 0; i < ids::numParams; ++i)
         paramByIndex[i] = apvts.getParameter (ids::all[i].id);
     audioFormats.registerBasicFormats();
+    for (auto& d : chunky::defaultMidiMap) midiLearn.map (d.cc, ids::indexOf (d.paramID));
 
     // Safe start: the Buffer holds a built-in sine (250 ms, 256 Hz = a whole number of cycles at 48 kHz).
     auto sine = std::make_shared<chunky::dsp::SampleData>();
@@ -220,7 +222,8 @@ void ChunkyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 
     // Looper keys: a 0 -> 1 edge is a press. Shift+Play lowers the overdub level, Shift+Loop raises it.
     {
-        const bool lk = raw ("loopKey") >= 0.5f, pk = raw ("playKey") >= 0.5f, sh = raw ("shiftHeld") >= 0.5f;
+        auto schmitt = [] (float v, bool prev) { return v > 0.66f ? true : (v < 0.33f ? false : prev); };
+        const bool lk = schmitt (raw ("loopKey"), prevLoopKey), pk = schmitt (raw ("playKey"), prevPlayKey), sh = raw ("shiftHeld") >= 0.5f;
         auto stepDecay = [this] (float d)
         {
             if (auto* prm = apvts.getParameter ("loopDecay"))

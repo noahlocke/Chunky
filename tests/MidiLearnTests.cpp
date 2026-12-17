@@ -1,4 +1,5 @@
 #include "engine/MidiLearn.h"
+#include "engine/DefaultMidiMap.h"
 #include <cstdio>
 #include <cstdlib>
 
@@ -47,6 +48,22 @@ int main()
 
     ml.clearParam (9);
     CHECK (ml.getCCForParam (9) == -1);
+
+    // default map: unique CCs, every id is a real parameter, and mapping them drives the right parameter
+    {
+        chunky::MidiLearn dm;
+        for (auto& d : chunky::defaultMidiMap) dm.map (d.cc, ids::indexOf (d.paramID));
+        int seen = 0;
+        for (auto& d : chunky::defaultMidiMap)
+        {
+            ++seen;
+            CHECK (std::string (ids::all[ids::indexOf (d.paramID)].id) == d.paramID);
+            CHECK (dm.getCCForParam (ids::indexOf (d.paramID)) == d.cc);
+        }
+        CHECK (seen == 14);
+        int pp = -1; float vv = 0;
+        CHECK (dm.handleMidi (juce::MidiMessage::controllerEvent (1, 20, 127), pp, vv) && pp == ids::indexOf ("speed") && vv == 1.0f);
+    }
 
     std::printf (failures ? "%d FAILURES\n" : "All MidiLearn tests passed\n", failures);
     return failures ? 1 : 0;

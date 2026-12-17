@@ -57,3 +57,22 @@ record latch, MIDI in channel, MIDI out channel, tape slew on/off, monitor posit
 - In: notes across 4 octaves; notes keep playing while Shift is held; CCs for the core controls.
 - Out: 2 octaves of notes from the keyboard, CCs from all knobs/pages.
 - Chunky addition (requested): **MIDI learn on every control**, any CC, saved with the project.
+
+## Reference: the open-source firmware (MIT)
+The instrument's firmware and hardware files are public (CHOMPI-Club/CHOMPI, MIT licence; artwork, logos and trade dress excluded).
+We use it only as a behaviour reference and for the default MIDI map; no artwork is reused and Chunky keeps its own name and look.
+
+Default CC map (`Source/engine/DefaultMidiMap.h`), all re-learnable:
+| CC | Control | CC | Control |
+|---|---|---|---|
+| 20 | Speed | 28 | Sample volume |
+| 21 | Start | 29 | Attack |
+| 22 | End | 30 | Decay |
+| 23 | FX wand (delay+reverb) | 31 | Tape drive |
+| 24 | Looper transport speed | 32 | Input gain |
+| 25 | Master volume | 33 | Filter |
+| 26 | Play/Pause key | 27 | Loop key |
+
+Keys (CC 26/27) read as pressed above about two thirds and released below one third, with a dead zone between.
+Control positions on the faceplate were checked against the open blank-panel outline (325 x 105 mm): encoder and LED
+centres land within about 1 % of Chunky's layout.
