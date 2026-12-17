@@ -1,7 +1,22 @@
 #include "PluginEditor.h"
 
-ChunkyEditor::ChunkyEditor (ChunkyProcessor& p) : AudioProcessorEditor (&p), proc (p)
+ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
+    : AudioProcessorEditor (&p), proc (p),
+      keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
+    loadButton.onClick = [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Choose a sample", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this] (const juce::FileChooser& fc) { if (fc.getResult().existsAsFile()) loadFile (fc.getResult()); });
+    };
+    addAndMakeVisible (loadButton);
+    sampleLabel.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
+    sampleLabel.setText (p.getSampleName().isEmpty() ? "No sample - load a WAV or drop one here" : p.getSampleName(), juce::dontSendNotification);
+    addAndMakeVisible (sampleLabel);
+    keyboard.setKeyWidth (28.0f);
+    addAndMakeVisible (keyboard);
+
     for (int i = 0; i < ids::numParams; ++i)
         addAndMakeVisible (knobs.add (new MappableKnob (p.apvts, ids::all[i].id, ids::all[i].name, p.midiLearn, i)));
 
@@ -17,8 +32,8 @@ ChunkyEditor::ChunkyEditor (ChunkyProcessor& p) : AudioProcessorEditor (&p), pro
     addAndMakeVisible (status);
 
     setResizable (true, true);
-    setResizeLimits (480, 360, 1400, 900);
-    setSize (760, 460);
+    setResizeLimits (480, 420, 1400, 900);
+    setSize (760, 560);
     startTimerHz (15);
 }
 
@@ -33,6 +48,10 @@ void ChunkyEditor::paint (juce::Graphics& g)
 void ChunkyEditor::resized()
 {
     auto area = getLocalBounds().reduced (12);
+    keyboard.setBounds (area.removeFromBottom (80));
+    auto sampleRow = area.removeFromBottom (28);
+    loadButton.setBounds (sampleRow.removeFromLeft (110).reduced (2));
+    sampleLabel.setBounds (sampleRow);
     auto top = area.removeFromTop (36);
     top.removeFromLeft (180);
     learnButton.setBounds (top.removeFromLeft (120));
@@ -59,4 +78,14 @@ void ChunkyEditor::timerCallback()
         status.setText ("Move a knob/fader on your controller to map it...", juce::dontSendNotification);
     else
         status.setText ("Learn mode: click a knob, then move a CC on your controller.", juce::dontSendNotification);
+}
+
+void ChunkyEditor::loadFile (const juce::File& f)
+{
+    sampleLabel.setText (proc.loadSample (f) ? f.getFileName() : "Could not load " + f.getFileName(), juce::dontSendNotification);
+}
+
+void ChunkyEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    if (files.size() > 0) loadFile (juce::File (files[0]));
 }

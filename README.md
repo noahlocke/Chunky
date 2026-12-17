@@ -4,7 +4,7 @@ An open-source sampler/looper/multi-FX plugin **inspired by** the hardware sampl
 combines a 7-voice sampler, a tape-style looper and a three-part multi-FX. Original code, name and
 look; no third-party branding. Built with JUCE 8 (AGPLv3 / open-source licence applies).
 
-Status: **Milestone 1 (skeleton)** – full parameter tree, placeholder UI, and **MIDI learn**.
+Status: **Milestone 2 (playable sampler)** – load a WAV, play it chromatically with 7 voices (Hermite interpolation, speed/reverse, pitch, pan, start/end, attack/release, loop, sustain), plus MIDI learn on every knob.
 
 ## MIDI mapping
 Every knob is MIDI-mappable.

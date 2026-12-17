@@ -25,6 +25,7 @@ juce_add_plugin(Chunky
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 target_sources(Chunky PRIVATE
+    Source/dsp/Sampler.h
     Source/engine/ParameterIDs.h
     Source/engine/MidiLearn.h
     Source/engine/MidiLearn.cpp
@@ -50,3 +51,9 @@ target_sources(ChunkyTests PRIVATE tests/MidiLearnTests.cpp Source/engine/MidiLe
 target_include_directories(ChunkyTests PRIVATE Source)
 target_link_libraries(ChunkyTests PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
 add_test(NAME MidiLearn COMMAND ChunkyTests)
+
+juce_add_console_app(ChunkySamplerTests PRODUCT_NAME "ChunkySamplerTests")
+target_sources(ChunkySamplerTests PRIVATE tests/SamplerTests.cpp)
+target_include_directories(ChunkySamplerTests PRIVATE Source)
+target_link_libraries(ChunkySamplerTests PRIVATE juce::juce_core juce::juce_recommended_config_flags)
+add_test(NAME Sampler COMMAND ChunkySamplerTests)

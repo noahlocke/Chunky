@@ -1,5 +1,5 @@
 #pragma once
-#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_utils/juce_audio_utils.h>
 #include "../engine/MidiLearn.h"
 
 /** A rotary knob that takes part in MIDI learn.

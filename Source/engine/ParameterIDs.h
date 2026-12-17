@@ -30,6 +30,9 @@ namespace ids
         { "inGain",     "Input Gain",    0.0f,  2.0f,   1.0f },
         { "comp",       "Compressor",    0.0f,  1.0f,   0.0f },
         { "master",     "Master",        0.0f,  1.0f,   0.8f },
+        // Switches (>= 0.5 is on); kept as floats so every control is MIDI-mappable
+        { "loop",       "Loop",          0.0f,  1.0f,   0.0f },
+        { "sustain",    "Sustain",       0.0f,  1.0f,   1.0f },
     };
     inline constexpr int numParams = (int) (sizeof (all) / sizeof (all[0]));
 }

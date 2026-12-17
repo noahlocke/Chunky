@@ -1,7 +1,8 @@
 #pragma once
-#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_utils/juce_audio_utils.h>
 #include "MidiLearn.h"
 #include "ParameterIDs.h"
+#include "../dsp/Sampler.h"
 
 class ChunkyProcessor : public juce::AudioProcessor
 {
@@ -9,7 +10,7 @@ public:
     ChunkyProcessor();
     ~ChunkyProcessor() override = default;
 
-    void prepareToPlay (double, int) override {}
+    void prepareToPlay (double, int) override;
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout&) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
@@ -30,12 +31,24 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
+    /** Message-thread: decode a WAV and hand it to the audio thread. */
+    bool loadSample (const juce::File&);
+    juce::String getSampleName() const { return sampleFile.getFileName(); }
+
+    juce::MidiKeyboardState keyboardState;
     juce::AudioProcessorValueTreeState apvts;
     chunky::MidiLearn midiLearn;
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     juce::RangedAudioParameter* paramByIndex[ids::numParams] {};
+    float raw (const char* id) const { return apvts.getRawParameterValue (id)->load(); }
+
+    chunky::dsp::Sampler sampler;
+    std::atomic<const chunky::dsp::SampleData*> currentSample { nullptr };
+    std::vector<std::shared_ptr<chunky::dsp::SampleData>> keepAlive;   // message thread only
+    juce::File sampleFile;
+    juce::AudioFormatManager formats;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChunkyProcessor)
 };
