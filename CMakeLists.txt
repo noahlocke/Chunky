@@ -39,6 +39,7 @@ target_sources(Chunky PRIVATE
     Source/ui/MappableKnob.h
     Source/ui/KeyPad.h
     Source/ui/SlotStrip.h
+    Source/ui/Encoder.h
     Source/ui/PluginEditor.h
     Source/ui/PluginEditor.cpp)
 

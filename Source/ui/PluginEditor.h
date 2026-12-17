@@ -3,6 +3,7 @@
 #include "../engine/PluginProcessor.h"
 #include "KeyPad.h"
 #include "MappableKnob.h"
+#include "Encoder.h"
 #include "SlotStrip.h"
 
 /** Chunky's own knob look (original design): ringed cap with a tick and a thin guide arc. */
@@ -49,7 +50,6 @@ public:
 private:
     void timerCallback() override;
     void updateView();
-    static int indexOf (const char* id);
     juce::Rectangle<int> panelRect() const;
 
     ChunkyProcessor& proc;
@@ -60,9 +60,12 @@ private:
     juce::TextButton loadButton { "Load WAV..." };
     juce::Label sampleLabel, status;
     std::unique_ptr<juce::FileChooser> chooser;
-    juce::OwnedArray<MappableKnob> knobs;
+    juce::OwnedArray<MappableKnob> knobs;      // Edit view: every parameter
+    juce::OwnedArray<Encoder> encoders;        // Perform view: six paged encoders
     KeyPad keys;
-    MappableToggle shiftPad, loopPad, sustainPad, recPad, resamplePad;
+    MainKey mainKey;
+    MappableToggle modePad, loopPad, sustainPad, recPad, resamplePad, latchPad;
+    bool shiftNow() const;
     SlotStrip slotStrip;
     bool performView = true;
     int lastChange = -1;

@@ -1,32 +1,33 @@
 #include "PluginEditor.h"
 
-// Perform view: six dials, each with a shift layer, laid out like a compact hardware faceplate.
-struct Slot { const char* a; const char* b; const char* name; float cx, cy, w, h; juce::uint32 colour; };
+// Perform view: six paged encoders laid out like a compact hardware faceplate.
+struct Slot { const char* name; float cx, cy, w, h; juce::uint32 colour; };
 static const Slot slots[] = {
-    { "speed",     "volume",  "SPEED",    345, 628,  86, 104, 0xffe4e4e6 },
-    { "start",     "attack",  "START",    458, 628,  86, 104, 0xffe4e4e6 },
-    { "end",       "decay",   "END",      572, 628,  86, 104, 0xffe4e4e6 },
-    { "delaySend", "delayTime","FX",      683, 628,  86, 104, 0xffe4e4e6 },
-    { "loopSpeed", "loopDecay","LOOP",    808, 628, 132, 150, 0xffff6f59 },
-    { "master",    "inGain",  "LEVEL",   1120, 622,  86, 104, 0xffe4e4e6 },
+    { "SPEED",  345, 628,  86, 104, 0xffe4e4e6 },
+    { "START",  458, 628,  86, 104, 0xffe4e4e6 },
+    { "END",    572, 628,  86, 104, 0xffe4e4e6 },
+    { "FX",     683, 628,  86, 104, 0xffe4e4e6 },
+    { "LOOP",   808, 628, 132, 150, 0xffff6f59 },
+    { "LEVEL", 1120, 622,  86, 104, 0xffe4e4e6 },
 };
 struct Led { float x, y; juce::uint32 c; };
 static const Led leds[] = { {258,560,0xffe056ff}, {355,560,0xff5cf29a}, {464,560,0xffffc84a},
                             {574,560,0xffff5a5a}, {683,560,0xff5cc8ff}, {1106,560,0xffffe45c} };
 
-int ChunkyEditor::indexOf (const char* id)
+bool ChunkyEditor::shiftNow() const
 {
-    for (int i = 0; i < ids::numParams; ++i) if (juce::String (ids::all[i].id) == id) return i;
-    return 0;
+    return mainKey.shiftHeld() || juce::ModifierKeys::currentModifiers.isShiftDown();
 }
 
 ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
     : AudioProcessorEditor (&p), proc (p), keys (p.keyboardState), slotStrip (p),
-      shiftPad  (p.apvts, {},        "SHIFT", juce::Colour (0xff5ee0c4), p.midiLearn, -1),
-      loopPad   (p.apvts, "loop",    "LOOP",  juce::Colour (0xffffc84a), p.midiLearn, indexOf ("loop")),
-      sustainPad(p.apvts, "sustain", "HOLD",  juce::Colour (0xff5cc8ff), p.midiLearn, indexOf ("sustain")),
-      recPad    (p.apvts, "record",  "REC",   juce::Colour (0xffff5a5a), p.midiLearn, indexOf ("record")),
-      resamplePad (p.apvts, "resample", "RE-SAMPLE", juce::Colour (0xffe056ff), p.midiLearn, indexOf ("resample"))
+      mainKey (p.apvts),
+      modePad   (p.apvts, "recMode", "REC MODE", juce::Colour (0xffff5a5a), p.midiLearn, ids::indexOf ("recMode")),
+      loopPad   (p.apvts, "loop",    "REPEAT", juce::Colour (0xffffc84a), p.midiLearn, ids::indexOf ("loop")),
+      sustainPad(p.apvts, "sustain", "HOLD",  juce::Colour (0xff5cc8ff), p.midiLearn, ids::indexOf ("sustain")),
+      recPad    (p.apvts, "record",  "REC",   juce::Colour (0xffff5a5a), p.midiLearn, ids::indexOf ("record")),
+      resamplePad (p.apvts, "resample", "RE-SAMPLE", juce::Colour (0xffe056ff), p.midiLearn, ids::indexOf ("resample")),
+      latchPad  (p.apvts, "recLatch", "LATCH", juce::Colour (0xff8fe8ff), p.midiLearn, ids::indexOf ("recLatch"))
 {
     setLookAndFeel (&lnf);
     lnf.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xffe4e4e6));
@@ -37,14 +38,50 @@ ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
         auto* k = knobs.add (new MappableKnob (p.apvts, ids::all[i].id, ids::all[i].name, p.midiLearn, i));
         addAndMakeVisible (k);
     }
-    // the big loop dial gets its own colour
-    knobs[indexOf ("loopSpeed")]->getSlider().setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xffff6f59));
-    knobs[indexOf ("loopDecay")]->getSlider().setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xffff6f59));
+    auto shiftFn = [this] { return shiftNow(); };
+    using P = Encoder::Page;
+    auto addEnc = [&] (std::vector<P> pages, juce::uint32 colour) -> Encoder*
+    {
+        auto* e = encoders.add (new Encoder (p.apvts, p.midiLearn, std::move (pages), shiftFn));
+        e->getSlider().setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (colour));
+        addAndMakeVisible (e);
+        return e;
+    };
+    // Staging: speed (shift = steps of 5ths/octaves) | volume (shift = pan)
+    addEnc ({ P { "speed", "Speed", nullptr, nullptr, nullptr, true }, P { "volume", "Volume", "pan", "Pan" } }, slots[0].colour);
+    // Start: start (shift = move start+end) | attack (shift = attack+decay). Shift+press = loop on/off
+    auto* startEnc = addEnc ({ P { "start", "Start", nullptr, nullptr, "end" }, P { "attack", "Attack", nullptr, nullptr, "decay" } }, slots[1].colour);
+    // End: end | decay. Shift+press = key hold on/off
+    auto* endEnc = addEnc ({ P { "end", "End", nullptr, nullptr, "start" }, P { "decay", "Decay", nullptr, nullptr, "attack" } }, slots[2].colour);
+    // FX wand: delay+reverb (shift = delay time) | tape (shift = wow/flutter) | filter (shift = resonance). Shift+press resets all FX
+    auto* fxEnc = addEnc ({ P { "delaySend", "Delay/Reverb", "delayTime", "Delay time" }, P { "tapeDrive", "Tape", "wowFlutter", "Wow/Flutter" },
+                            P { "filter", "Filter", "resonance", "Resonance" } }, slots[3].colour);
+    // Transport: looper speed (shift = steps). Press resets speed
+    addEnc ({ P { "loopSpeed", "Loop speed", nullptr, nullptr, nullptr, true } }, slots[4].colour);
+    // Volume: master (shift = compressor) | input gain (shift = compressor). Shift+press cycles the monitor routing
+    auto* volEnc = addEnc ({ P { "master", "Volume", "comp", "Compressor" }, P { "inGain", "Input gain", "comp", "Compressor" } }, slots[5].colour);
+
+    auto flip = [&p] (const char* id)
+    {
+        if (auto* prm = p.apvts.getParameter (id)) { prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->getValue() >= 0.5f ? 0.0f : 1.0f); prm->endChangeGesture(); }
+    };
+    startEnc->onShiftPress = [flip] (Encoder&) { flip ("loop"); };
+    endEnc->onShiftPress   = [flip] (Encoder&) { flip ("sustain"); };
+    fxEnc->onShiftPress = [&p] (Encoder&)
+    {
+        for (auto* id : { "delaySend", "delayTime", "tapeDrive", "wowFlutter", "filter", "resonance" })
+            if (auto* prm = p.apvts.getParameter (id)) { prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->getDefaultValue()); prm->endChangeGesture(); }
+    };
+    volEnc->onShiftPress = [&p] (Encoder&)
+    {
+        if (auto* prm = p.apvts.getParameter ("monitorRoute"))
+        { const int cur = juce::roundToInt (prm->convertFrom0to1 (prm->getValue()));
+          prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->convertTo0to1 ((float) ((cur + 1) % 3))); prm->endChangeGesture(); }
+    };
 
     addAndMakeVisible (keys);
-    shiftPad.onChange = [this] (bool) { updateView(); };
-    addAndMakeVisible (shiftPad); addAndMakeVisible (loopPad); addAndMakeVisible (sustainPad);
-    addAndMakeVisible (recPad); addAndMakeVisible (resamplePad); addAndMakeVisible (slotStrip);
+    addAndMakeVisible (mainKey); addAndMakeVisible (modePad); addAndMakeVisible (latchPad); addAndMakeVisible (loopPad); addAndMakeVisible (sustainPad);
+    addAndMakeVisible (recPad); addAndMakeVisible (resamplePad); addAndMakeVisible (latchPad); addAndMakeVisible (slotStrip);
 
     performTab.setClickingTogglesState (true); editTab.setClickingTogglesState (true);
     performTab.setRadioGroupId (7); editTab.setRadioGroupId (7);
@@ -89,20 +126,15 @@ juce::Rectangle<int> ChunkyEditor::panelRect() const
 
 void ChunkyEditor::updateView()
 {
-    const bool shift = shiftPad.isOn();
     for (int i = 0; i < knobs.size(); ++i)
     {
         const juce::String id (ids::all[i].id);
-        const bool isToggle = id == "loop" || id == "sustain" || id == "record" || id == "resample";
+        const bool isToggle = id == "loop" || id == "sustain" || id == "record" || id == "resample" || id == "recMode" || id == "recLatch";
         knobs[i]->setVisible (! performView && ! isToggle);
     }
-    if (performView)
-        for (auto& s : slots)
-        {
-            knobs[indexOf (s.a)]->setVisible (! shift);
-            knobs[indexOf (s.b)]->setVisible (shift);
-        }
-    shiftPad.setVisible (performView); loopPad.setVisible (performView); sustainPad.setVisible (performView);
+    for (auto* e : encoders) e->setVisible (performView);
+    mainKey.setVisible (performView); modePad.setVisible (performView);
+    loopPad.setVisible (performView); sustainPad.setVisible (performView);
     resized();
     repaint();
 }
@@ -161,6 +193,7 @@ void ChunkyEditor::resized()
     loadButton.setBounds (bottom.removeFromLeft (110).reduced (2));
     resamplePad.setBounds (bottom.removeFromRight (100));
     recPad.setBounds (bottom.removeFromRight (70));
+    latchPad.setBounds (bottom.removeFromRight (80));
     sampleLabel.setBounds (bottom);
 
     if (performView)
@@ -171,12 +204,10 @@ void ChunkyEditor::resized()
         auto place = [&] (juce::Component& c, float cx, float cy, float w, float h)
         { c.setBounds (juce::Rectangle<float> (w * s, h * s).withCentre (pt (cx, cy)).toNearestInt()); };
 
-        for (auto& sl : slots)
-        {
-            place (*knobs[indexOf (sl.a)], sl.cx, sl.cy + 16, sl.w, sl.h);
-            place (*knobs[indexOf (sl.b)], sl.cx, sl.cy + 16, sl.w, sl.h);
-        }
-        place (shiftPad,   262, 628, 78, 78);
+        for (int i = 0; i < encoders.size(); ++i)
+            place (*encoders[i], slots[i].cx, slots[i].cy + 16, slots[i].w, slots[i].h);
+        place (modePad,    188, 628, 58, 58);
+        place (mainKey,    262, 628, 78, 78);
         place (sustainPad, 910, 628, 62, 62);
         place (loopPad,    975, 628, 62, 62);
         keys.setBounds (juce::Rectangle<float> (1020.0f * s, 165.0f * s).withCentre (pt (650, 770)).toNearestInt());

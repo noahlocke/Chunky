@@ -171,7 +171,8 @@ void ChunkyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             inputCopy.copyFrom (ch, 0, buffer, juce::jmin (ch, buffer.getNumChannels() - 1), 0, numSamples);
     buffer.clear();
 
-    const bool wantRecord = raw ("record") >= 0.5f;
+    const bool recMode = raw ("recMode") >= 0.5f;
+    const bool wantRecord = raw ("record") >= 0.5f && recMode;   // the record key only records in Record mode
     if (wantRecord && ! wasRecording) recorder.start();
     if (! wantRecord && wasRecording && recorder.stop()) { takeReady = true; triggerAsyncUpdate(); }
     wasRecording = wantRecord;
@@ -202,6 +203,13 @@ void ChunkyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         else if (m.isAllNotesOff() || m.isAllSoundOff()) sampler.allNotesOff();
     }
     renderTo (numSamples);
+
+    // Dry input monitor while in Record mode (monitor route 1); routes 2-3 arrive with the FX/looper stages.
+    if (recMode && juce::roundToInt (raw ("monitorRoute")) == 0 && inputCopy.getNumSamples() >= numSamples)
+    {
+        const float g = raw ("inGain");
+        for (int ch = 0; ch < 2; ++ch) buffer.addFrom (ch, 0, inputCopy, ch, 0, numSamples, g);
+    }
     buffer.applyGain (raw ("master"));
 
     if (recorder.isRecording())

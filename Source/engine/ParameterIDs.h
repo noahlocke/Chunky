@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <string_view>
 
 // Every automatable control in Chunky. All of them are MIDI-mappable.
 namespace ids
@@ -34,13 +35,25 @@ namespace ids
         { "sustain",    "Sustain",       0.0f,  1.0f,   1.0f },
         { "record",     "Record",        0.0f,  1.0f,   0.0f },
         { "resample",   "Re-Sample",     0.0f,  1.0f,   0.0f },
+        // Mode / options
+        { "recMode",    "Record Mode",   0.0f,  1.0f,   0.0f },
+        { "recLatch",   "Record Latch",  0.0f,  1.0f,   0.0f },
+        { "monitorRoute","Monitor Route",0.0f,  2.0f,   0.0f, 1.0f },
         // Preset selection (stepped, so a CC can pick engine / bank / slot)
         { "engine",     "Engine",        0.0f,  1.0f,   0.0f, 1.0f },
         { "bank",       "Bank",          0.0f,  4.0f,   0.0f, 1.0f },
         { "slot",       "Slot",          0.0f, 14.0f,  14.0f, 1.0f },
     };
     inline constexpr int numParams = (int) (sizeof (all) / sizeof (all[0]));
+
+    inline int indexOf (const char* id)
+    {
+        for (int i = 0; i < numParams; ++i)
+            if (std::string_view (all[i].id) == id) return i;
+        return 0;
+    }
 }
 
 // The nine controls that live inside each preset slot (they follow the selected slot).
 inline const char* const slotParamIDs[] = { "speed", "volume", "pan", "start", "end", "attack", "decay", "loop", "sustain" };
+
