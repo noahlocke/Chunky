@@ -1,27 +1,35 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../engine/PluginProcessor.h"
+#include "KeyPad.h"
 #include "MappableKnob.h"
 
-/** Chunky's own hardware-style knob look (original design). */
+/** Chunky's own knob look (original design): ringed cap with a tick and a thin guide arc. */
 struct ChunkyLookAndFeel : public juce::LookAndFeel_V4
 {
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
-                           float startAngle, float endAngle, juce::Slider&) override
+                           float startAngle, float endAngle, juce::Slider& s) override
     {
-        auto b = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (4.0f);
+        auto b = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (3.0f);
         const float d = juce::jmin (b.getWidth(), b.getHeight());
         auto c = b.withSizeKeepingCentre (d, d);
         const float angle = startAngle + pos * (endAngle - startAngle);
-        g.setColour (juce::Colour (0x66000000));
-        g.fillEllipse (c.translated (0, d * 0.04f));
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff2c14e), c.getX(), c.getY(),
-                                                 juce::Colour (0xffd9902f), c.getRight(), c.getBottom(), false));
-        g.fillEllipse (c);
-        g.setColour (juce::Colour (0xff2a1d10));
-        g.drawEllipse (c, 2.0f);
+
+        juce::Path guide;
+        guide.addCentredArc (c.getCentreX(), c.getCentreY(), d * 0.5f, d * 0.5f, 0.0f, startAngle, endAngle, true);
+        g.setColour (juce::Colours::white.withAlpha (0.45f));
+        g.strokePath (guide, juce::PathStrokeType (1.6f));
+
+        auto ring = c.reduced (d * 0.07f);
+        g.setColour (juce::Colour (0xff0b0b0d));
+        g.fillEllipse (ring);
+        auto cap = ring.reduced (d * 0.11f);
+        g.setGradientFill (juce::ColourGradient (s.findColour (juce::Slider::rotarySliderFillColourId).brighter (0.25f), cap.getX(), cap.getY(),
+                                                 s.findColour (juce::Slider::rotarySliderFillColourId).darker (0.2f), cap.getRight(), cap.getBottom(), false));
+        g.fillEllipse (cap);
         juce::Path tick;
-        tick.addRoundedRectangle (-d * 0.03f, -d * 0.45f, d * 0.06f, d * 0.22f, d * 0.02f);
+        tick.addRoundedRectangle (-d * 0.025f, -cap.getHeight() * 0.48f, d * 0.05f, cap.getHeight() * 0.3f, d * 0.02f);
+        g.setColour (s.findColour (juce::Slider::thumbColourId));
         g.fillPath (tick, juce::AffineTransform::rotation (angle).translated (c.getCentreX(), c.getCentreY()));
     }
 };
@@ -30,8 +38,8 @@ class ChunkyEditor : public juce::AudioProcessorEditor, public juce::FileDragAnd
 {
 public:
     explicit ChunkyEditor (ChunkyProcessor&);
-    void loadFile (const juce::File&);
     ~ChunkyEditor() override { setLookAndFeel (nullptr); }
+    void loadFile (const juce::File&);
     void paint (juce::Graphics&) override;
     void resized() override;
     bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
@@ -39,21 +47,21 @@ public:
 
 private:
     void timerCallback() override;
-
-    ChunkyProcessor& proc;
-    juce::ToggleButton learnButton { "MIDI Learn" };
-    juce::TextButton clearAllButton { "Clear all maps" };
-    ChunkyLookAndFeel lnf;
-    juce::TextButton performTab { "Perform" }, editTab { "Edit" };
-    juce::ToggleButton shiftButton { "Shift" };
-    bool performView = true;
     void updateView();
     static int indexOf (const char* id);
+    juce::Rectangle<int> panelRect() const;
+
+    ChunkyProcessor& proc;
+    ChunkyLookAndFeel lnf;
+    juce::TextButton performTab { "Perform" }, editTab { "Edit" };
+    juce::ToggleButton learnButton { "MIDI Learn" };
+    juce::TextButton clearAllButton { "Clear all maps" };
     juce::TextButton loadButton { "Load WAV..." };
-    juce::Label sampleLabel;
-    juce::MidiKeyboardComponent keyboard;
+    juce::Label sampleLabel, status;
     std::unique_ptr<juce::FileChooser> chooser;
-    juce::Label status;
     juce::OwnedArray<MappableKnob> knobs;
+    KeyPad keys;
+    MappableToggle shiftPad, loopPad, sustainPad;
+    bool performView = true;
     int lastChange = -1;
 };

@@ -26,6 +26,7 @@ public:
         startTimerHz (20);
     }
 
+    juce::Slider& getSlider() { return slider; }
     void resized() override { slider.setBounds (getLocalBounds().withTrimmedBottom (32).reduced (4)); }
 
     void paint (juce::Graphics& g) override
@@ -90,4 +91,86 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     int lastChange = -1;
     float pulse = 0.f;
+};
+
+
+/** A lit push-pad. With a parameter ID it toggles that (0/1) parameter and takes part in MIDI learn;
+    with an empty ID it is a plain UI toggle (e.g. Shift). */
+class MappableToggle : public juce::Component, private juce::Timer
+{
+public:
+    std::function<void (bool)> onChange;
+
+    MappableToggle (juce::AudioProcessorValueTreeState& a, const juce::String& paramID, const juce::String& label,
+                    juce::Colour colour, chunky::MidiLearn& ml, int paramIndex)
+        : apvts (a), id (paramID), text (label), col (colour), midi (ml), index (paramIndex)
+    { startTimerHz (20); }
+
+    bool isOn() const
+    {
+        if (id.isEmpty()) return plainState;
+        return apvts.getRawParameterValue (id)->load() >= 0.5f;
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto b = getLocalBounds().toFloat().reduced (3.0f);
+        const bool on = isOn();
+        const bool learn = midi.isLearnModeEnabled() && id.isNotEmpty();
+        const bool armed = id.isNotEmpty() && midi.getLearningParam() == index;
+        g.setColour (juce::Colour (0x88000000));
+        g.fillRoundedRectangle (b.translated (0, 2), 8.0f);
+        g.setColour (on ? col : col.withMultipliedBrightness (0.45f).withMultipliedSaturation (0.7f));
+        g.fillRoundedRectangle (b, 8.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.7f));
+        g.drawRoundedRectangle (b, 8.0f, 2.0f);
+        if (learn || armed)
+        {
+            g.setColour (armed ? juce::Colours::orange : juce::Colours::white.withAlpha (0.6f));
+            g.drawRoundedRectangle (b.reduced (-2), 10.0f, armed ? 3.0f : 1.5f);
+        }
+        g.setColour (juce::Colours::black.withAlpha (0.85f));
+        g.setFont (juce::FontOptions (juce::jmin (13.0f, b.getHeight() * 0.28f), juce::Font::bold));
+        g.drawText (text, b.toNearestInt(), juce::Justification::centred);
+        const int cc = id.isNotEmpty() ? midi.getCCForParam (index) : -1;
+        if (armed || cc >= 0)
+        {
+            g.setColour (armed ? juce::Colours::orange : juce::Colours::lightgreen);
+            g.setFont (10.0f);
+            g.drawText (armed ? "move a CC" : "CC " + juce::String (cc), getLocalBounds().removeFromBottom (13), juce::Justification::centred);
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu() && id.isNotEmpty())
+        {
+            juce::PopupMenu m;
+            m.addItem (1, "MIDI learn this button");
+            m.addItem (2, "Clear MIDI mapping", midi.getCCForParam (index) >= 0);
+            m.showMenuAsync ({}, [this, safe = juce::Component::SafePointer<MappableToggle> (this)] (int r)
+            {
+                if (safe == nullptr) return;
+                if (r == 1) { midi.setLearnModeEnabled (true); midi.startLearning (index); }
+                if (r == 2) midi.clearParam (index);
+            });
+            return;
+        }
+        if (id.isNotEmpty() && midi.isLearnModeEnabled()) { midi.startLearning (index); return; }
+
+        if (id.isEmpty()) plainState = ! plainState;
+        else if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (isOn() ? 0.0f : 1.0f);
+        if (onChange) onChange (isOn());
+        repaint();
+    }
+
+private:
+    void timerCallback() override { repaint(); }
+
+    juce::AudioProcessorValueTreeState& apvts;
+    juce::String id, text;
+    juce::Colour col;
+    chunky::MidiLearn& midi;
+    int index;
+    bool plainState = false;
 };

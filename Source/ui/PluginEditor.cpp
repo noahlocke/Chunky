@@ -1,10 +1,18 @@
 #include "PluginEditor.h"
 
-// Performance view: four encoders (staging, volume, envelope, effect wand), each with a shift layer.
-static const char* performIds[2][4] = {
-    { "speed",  "volume", "attack",  "delaySend" },
-    { "pitch",  "pan",    "release", "delayTime" } };
-static const char* performNames[4] = { "STAGING", "VOLUME", "ENVELOPE", "WAND" };
+// Perform view: six dials, each with a shift layer, laid out like a compact hardware faceplate.
+struct Slot { const char* a; const char* b; const char* name; float cx, cy, w, h; juce::uint32 colour; };
+static const Slot slots[] = {
+    { "speed",     "pitch",   "SPEED",    345, 628,  86, 104, 0xffe4e4e6 },
+    { "start",     "attack",  "START",    458, 628,  86, 104, 0xffe4e4e6 },
+    { "end",       "release", "END",      572, 628,  86, 104, 0xffe4e4e6 },
+    { "delaySend", "delayTime","FX",      683, 628,  86, 104, 0xffe4e4e6 },
+    { "loopSpeed", "loopDecay","LOOP",    808, 628, 132, 150, 0xffff6f59 },
+    { "master",    "inGain",  "LEVEL",   1120, 622,  86, 104, 0xffe4e4e6 },
+};
+struct Led { float x, y; juce::uint32 c; };
+static const Led leds[] = { {258,560,0xffe056ff}, {355,560,0xff5cf29a}, {464,560,0xffffc84a},
+                            {574,560,0xffff5a5a}, {683,560,0xff5cc8ff}, {1106,560,0xffffe45c} };
 
 int ChunkyEditor::indexOf (const char* id)
 {
@@ -12,25 +20,36 @@ int ChunkyEditor::indexOf (const char* id)
     return 0;
 }
 
-void ChunkyEditor::updateView()
-{
-    const bool shift = shiftButton.getToggleState();
-    for (auto* k : knobs) k->setVisible (! performView);
-    if (performView)
-        for (int col = 0; col < 4; ++col)
-        {
-            knobs[indexOf (performIds[0][col])]->setVisible (! shift);
-            knobs[indexOf (performIds[1][col])]->setVisible (shift);
-        }
-    shiftButton.setVisible (performView);
-    resized();
-    repaint();
-}
-
 ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
-    : AudioProcessorEditor (&p), proc (p),
-      keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
+    : AudioProcessorEditor (&p), proc (p), keys (p.keyboardState),
+      shiftPad  (p.apvts, {},        "SHIFT", juce::Colour (0xff5ee0c4), p.midiLearn, -1),
+      loopPad   (p.apvts, "loop",    "LOOP",  juce::Colour (0xffffc84a), p.midiLearn, indexOf ("loop")),
+      sustainPad(p.apvts, "sustain", "HOLD",  juce::Colour (0xff5cc8ff), p.midiLearn, indexOf ("sustain"))
 {
+    setLookAndFeel (&lnf);
+    lnf.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xffe4e4e6));
+    lnf.setColour (juce::Slider::thumbColourId, juce::Colour (0xff111111));
+
+    for (int i = 0; i < ids::numParams; ++i)
+    {
+        auto* k = knobs.add (new MappableKnob (p.apvts, ids::all[i].id, ids::all[i].name, p.midiLearn, i));
+        addAndMakeVisible (k);
+    }
+    // the big loop dial gets its own colour
+    knobs[indexOf ("loopSpeed")]->getSlider().setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xffff6f59));
+    knobs[indexOf ("loopDecay")]->getSlider().setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xffff6f59));
+
+    addAndMakeVisible (keys);
+    shiftPad.onChange = [this] (bool) { updateView(); };
+    addAndMakeVisible (shiftPad); addAndMakeVisible (loopPad); addAndMakeVisible (sustainPad);
+
+    performTab.setClickingTogglesState (true); editTab.setClickingTogglesState (true);
+    performTab.setRadioGroupId (7); editTab.setRadioGroupId (7);
+    performTab.setToggleState (true, juce::dontSendNotification);
+    performTab.onClick = [this] { performView = true;  updateView(); };
+    editTab.onClick    = [this] { performView = false; updateView(); };
+    addAndMakeVisible (performTab); addAndMakeVisible (editTab);
+
     loadButton.onClick = [this]
     {
         chooser = std::make_unique<juce::FileChooser> ("Choose a sample", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
@@ -41,95 +60,121 @@ ChunkyEditor::ChunkyEditor (ChunkyProcessor& p)
     sampleLabel.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
     sampleLabel.setText (p.getSampleName().isEmpty() ? "No sample - load a WAV or drop one here" : p.getSampleName(), juce::dontSendNotification);
     addAndMakeVisible (sampleLabel);
-    keyboard.setKeyWidth (28.0f);
-    addAndMakeVisible (keyboard);
-
-    for (int i = 0; i < ids::numParams; ++i)
-        addAndMakeVisible (knobs.add (new MappableKnob (p.apvts, ids::all[i].id, ids::all[i].name, p.midiLearn, i)));
 
     learnButton.setToggleState (p.midiLearn.isLearnModeEnabled(), juce::dontSendNotification);
     learnButton.onClick = [this] { proc.midiLearn.setLearnModeEnabled (learnButton.getToggleState()); };
     addAndMakeVisible (learnButton);
-
     clearAllButton.onClick = [this] { proc.midiLearn.clearAll(); };
     addAndMakeVisible (clearAllButton);
-
-    status.setJustificationType (juce::Justification::centredLeft);
-    status.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
+    status.setColour (juce::Label::textColourId, juce::Colours::darkgrey);
     addAndMakeVisible (status);
 
-    setLookAndFeel (&lnf);
-    performTab.setClickingTogglesState (true); editTab.setClickingTogglesState (true);
-    performTab.setRadioGroupId (7); editTab.setRadioGroupId (7);
-    performTab.setToggleState (true, juce::dontSendNotification);
-    performTab.onClick = [this] { performView = true;  updateView(); };
-    editTab.onClick    = [this] { performView = false; updateView(); };
-    shiftButton.onClick = [this] { updateView(); };
-    addAndMakeVisible (performTab); addAndMakeVisible (editTab); addAndMakeVisible (shiftButton);
-
     setResizable (true, true);
-    setResizeLimits (480, 420, 1400, 900);
-    setSize (760, 560);
+    setResizeLimits (760, 380, 1800, 1000);
+    setSize (1060, 470);
     startTimerHz (15);
     updateView();
 }
 
+juce::Rectangle<int> ChunkyEditor::panelRect() const
+{
+    auto area = getLocalBounds().withTrimmedTop (44).withTrimmedBottom (34).reduced (14, 8);
+    const float aspect = 1054.0f / 340.0f;
+    int w = juce::jmin (area.getWidth(), (int) ((float) area.getHeight() * aspect));
+    return juce::Rectangle<int> (w, (int) ((float) w / aspect)).withCentre (area.getCentre());
+}
+
+void ChunkyEditor::updateView()
+{
+    const bool shift = shiftPad.isOn();
+    for (auto* k : knobs) k->setVisible (! performView);
+    if (performView)
+        for (auto& s : slots)
+        {
+            knobs[indexOf (s.a)]->setVisible (! shift);
+            knobs[indexOf (s.b)]->setVisible (shift);
+        }
+    shiftPad.setVisible (performView); loopPad.setVisible (performView); sustainPad.setVisible (performView);
+    resized();
+    repaint();
+}
+
 void ChunkyEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff1f2a30));
-    if (performView)
-    {
-        auto face = getLocalBounds().toFloat().reduced (10.0f);
-        g.setColour (juce::Colour (0xff2f6f73));
-        g.fillRoundedRectangle (face, 18.0f);
-        g.setColour (juce::Colour (0xff1a3d40));
-        g.drawRoundedRectangle (face, 18.0f, 3.0f);
-    }
-    g.setColour (juce::Colours::white);
+    g.fillAll (juce::Colour (0xffcfcfd3));
+    g.setColour (juce::Colour (0xff2a2a30));
     g.setFont (juce::FontOptions (22.0f, juce::Font::bold));
-    g.drawText ("CHUNKY", 16, 8, 200, 30, juce::Justification::centredLeft);
-    if (performView)
+    g.drawText ("CHUNKY", 16, 6, 160, 30, juce::Justification::centredLeft);
+    if (! performView) return;
+
+    auto pr = panelRect().toFloat();
+    const float s = pr.getWidth() / 1054.0f;
+    auto pt = [&] (float x, float y) { return juce::Point<float> (pr.getX() + (x - 123.0f) * s, pr.getY() + (y - 520.0f) * s); };
+
+    g.setColour (juce::Colour (0x44000000));
+    g.fillRoundedRectangle (pr.translated (0, 5 * s), 6.0f);
+    g.setColour (juce::Colour (0xff101012));
+    g.fillRoundedRectangle (pr, 5.0f);
+    for (auto sc : { pt (148, 544), pt (1152, 544), pt (148, 838), pt (1152, 838) })   // screws
+    { g.setColour (juce::Colour (0xff2c2c30)); g.fillEllipse (juce::Rectangle<float> (9 * s, 9 * s).withCentre (sc)); }
+
+    for (auto& l : leds)
     {
-        g.setFont (11.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.7f));
-        auto grid = getLocalBounds().reduced (42, 0).withTop (84).withBottom (getHeight() - 150);
-        const int w = grid.getWidth() / 4;
-        for (int col = 0; col < 4; ++col)
-            g.drawText (performNames[col], grid.getX() + col * w, 70, w, 16, juce::Justification::centred);
+        auto c = pt (l.x, l.y);
+        const float r = 12.0f * s;
+        g.setColour (juce::Colour (l.c).withAlpha (0.25f));
+        g.fillEllipse (juce::Rectangle<float> (r * 3, r * 3).withCentre (c));
+        g.setColour (juce::Colour (0xffd8b25c));
+        g.drawEllipse (juce::Rectangle<float> (r * 2.2f, r * 2.2f).withCentre (c), 1.5f);
+        g.setColour (juce::Colour (l.c));
+        g.fillEllipse (juce::Rectangle<float> (r * 1.6f, r * 1.6f).withCentre (c));
+    }
+    g.setColour (juce::Colours::white.withAlpha (0.55f));
+    g.setFont (juce::FontOptions (juce::jmax (9.0f, 12.0f * s), juce::Font::bold));
+    for (auto& sl : slots)
+    {
+        auto c = pt (sl.cx, 575.0f);
+        g.drawText (sl.name, juce::Rectangle<float> (90 * s, 14 * s).withCentre (c).toNearestInt(), juce::Justification::centred);
     }
 }
 
 void ChunkyEditor::resized()
 {
-    auto area = getLocalBounds().reduced (12);
-    keyboard.setBounds (area.removeFromBottom (80));
-    auto sampleRow = area.removeFromBottom (28);
-    loadButton.setBounds (sampleRow.removeFromLeft (110).reduced (2));
-    sampleLabel.setBounds (sampleRow);
-    auto top = area.removeFromTop (36);
-    top.removeFromLeft (180);
-    learnButton.setBounds (top.removeFromLeft (120));
-    clearAllButton.setBounds (top.removeFromLeft (130).reduced (2));
+    auto top = getLocalBounds().removeFromTop (40);
+    top.removeFromLeft (170);
+    performTab.setBounds (top.removeFromLeft (80).reduced (2, 6));
+    editTab.setBounds (top.removeFromLeft (60).reduced (2, 6));
+    learnButton.setBounds (top.removeFromLeft (110));
+    clearAllButton.setBounds (top.removeFromLeft (120).reduced (2, 6));
     status.setBounds (top);
 
-    performTab.setBounds (top.removeFromLeft (80).reduced (2));
-    editTab.setBounds (top.removeFromLeft (60).reduced (2));
-    shiftButton.setBounds (top.removeFromLeft (80));
+    auto bottom = getLocalBounds().removeFromBottom (32).reduced (14, 2);
+    loadButton.setBounds (bottom.removeFromLeft (110).reduced (2));
+    sampleLabel.setBounds (bottom);
+
     if (performView)
     {
-        auto grid = area.reduced (30, 10);
-        const int w = grid.getWidth() / 4;
-        for (int col = 0; col < 4; ++col)
+        auto pr = panelRect();
+        const float s = (float) pr.getWidth() / 1054.0f;
+        auto pt = [&] (float x, float y) { return juce::Point<float> ((float) pr.getX() + (x - 123.0f) * s, (float) pr.getY() + (y - 520.0f) * s); };
+        auto place = [&] (juce::Component& c, float cx, float cy, float w, float h)
+        { c.setBounds (juce::Rectangle<float> (w * s, h * s).withCentre (pt (cx, cy)).toNearestInt()); };
+
+        for (auto& sl : slots)
         {
-            auto cell = grid.removeFromLeft (w);
-            knobs[indexOf (performIds[0][col])]->setBounds (cell);
-            knobs[indexOf (performIds[1][col])]->setBounds (cell);
+            place (*knobs[indexOf (sl.a)], sl.cx, sl.cy + 16, sl.w, sl.h);
+            place (*knobs[indexOf (sl.b)], sl.cx, sl.cy + 16, sl.w, sl.h);
         }
+        place (shiftPad,   262, 628, 78, 78);
+        place (sustainPad, 910, 628, 62, 62);
+        place (loopPad,    975, 628, 62, 62);
+        keys.setBounds (juce::Rectangle<float> (1020.0f * s, 165.0f * s).withCentre (pt (650, 770)).toNearestInt());
     }
     else
     {
-        const int cols = 7;
-        const int rows = (ids::numParams + cols - 1) / cols;
+        auto area = getLocalBounds().withTrimmedTop (44).withTrimmedBottom (34).reduced (12);
+        keys.setBounds (area.removeFromBottom (juce::jmin (150, area.getHeight() / 3)));
+        const int cols = 7, rows = (ids::numParams + cols - 1) / cols;
         const int w = area.getWidth() / cols, h = area.getHeight() / rows;
         for (int i = 0; i < knobs.size(); ++i)
             knobs[i]->setBounds (area.getX() + (i % cols) * w, area.getY() + (i / cols) * h, w, h);
@@ -144,11 +189,11 @@ void ChunkyEditor::timerCallback()
     lastChange = c;
     learnButton.setToggleState (m.isLearnModeEnabled(), juce::dontSendNotification);
     if (! m.isLearnModeEnabled())
-        status.setText ("Right-click any knob for MIDI learn, or switch MIDI Learn on.", juce::dontSendNotification);
+        status.setText ("Right-click any control for MIDI learn, or switch MIDI Learn on.", juce::dontSendNotification);
     else if (m.isLearning())
         status.setText ("Move a knob/fader on your controller to map it...", juce::dontSendNotification);
     else
-        status.setText ("Learn mode: click a knob, then move a CC on your controller.", juce::dontSendNotification);
+        status.setText ("Learn mode: click a control, then move a CC on your controller.", juce::dontSendNotification);
 }
 
 void ChunkyEditor::loadFile (const juce::File& f)
